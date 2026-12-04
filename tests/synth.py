@@ -33,6 +33,9 @@ class Scene:
 	noise: float = 2.0
 	separators: bool = True  # thin grey lines between white keys
 	intro: float = 0.0  # seconds of title card before the keyboard appears
+	# Synthesia-style: a key struck again right as its previous note ends stays dark for this many
+	# frames at the start of the new note
+	restrike_dark: int = 0
 	notes: list[tuple[int, float, float, int]] = field(default_factory=list)  # pitch, start, end, track
 
 
@@ -76,7 +79,15 @@ def render(scene: Scene, path: str) -> None:
 			cv2.putText(img, 'MY PIANO COVER', (w // 6, h // 2), cv2.FONT_HERSHEY_SIMPLEX, 2, (240, 240, 240), 4)
 			writer.write(img)
 			continue
-		active = {p: tr for p, s, e, tr in scene.notes if s - 1e-6 <= t < e - 1e-6}
+		active = {
+			p: tr
+			for p, s, e, tr in scene.notes
+			if s - 1e-6 <= t < e - 1e-6
+			and not (
+				t < s + scene.restrike_dark / scene.fps - 1e-6
+				and any(q == p and abs(qe - s) < 1e-6 for q, _, qe, _ in scene.notes)
+			)
+		}
 		# Falling notes above the keyboard.
 		speed = h * 0.3
 		for p, s, e, tr in scene.notes:

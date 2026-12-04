@@ -91,6 +91,33 @@ def test_long_intro_falls_back_to_single_frames(tmp_path) -> None:
 	assert_matches(in_video(result), scene.notes, scene.fps)
 
 
+def test_chord_with_keys_struck_again_starts_together(tmp_path) -> None:
+	# Chords where some keys were already held: the renderer shows those keys dark for the first
+	# two frames of the chord. Every note of the chord must still start with the chord.
+	scene = Scene(duration=6.0, restrike_dark=2)
+	f = 1 / scene.fps
+	scene.notes = [
+		(46, 0.5, 1.5, 0),
+		(70, 0.5, 1.5, 1),
+		(46, 1.5, 2.5, 0),  # struck again with the chord
+		(70, 1.5, 3.0, 1),  # struck again with the chord
+		(65, 1.5, 3.0, 1),
+		(73, 1.5, 3.0, 1),
+		(77, 1.5, 3.0, 1),
+		(34, 1.5, 2.5, 0),
+		(46, 2.5, 3.0, 0),  # and again
+		(53, 3.5, 4.0 + 10 * f, 0),
+		(53, 4.0 + 15 * f, 4.8, 0),  # a real rest before this one: it starts when the key lights
+	]
+	result = run(scene, tmp_path)
+	assert_matches(in_video(result), scene.notes, scene.fps)
+	chord = [n for n in in_video(result) if abs(n.start - 1.5) < 0.1]
+	assert len(chord) == 6
+	assert max(n.start for n in chord) - min(n.start for n in chord) < 0.5 * f
+	rest = next(n for n in in_video(result) if n.pitch == 53 and n.start > 4.0)
+	assert abs(rest.start - (4.0 + 15 * f)) < 0.5 * f
+
+
 def test_low_contrast_lit_colour(tmp_path) -> None:
 	# Pale lit colour on grey keys, like many "glow" style renderers.
 	scene = Scene(white=(200, 200, 200), hand_colors=((190, 230, 170), (190, 230, 170)), glow=True, noise=3)
