@@ -6,25 +6,36 @@ which key is which, watches every key light up, and writes one MIDI track per ha
 
 Use it from a window or from the command line.
 
-## Install
+## Quick start
 
-Python 3.9+ with NumPy and OpenCV. The window uses tkinter, which comes with Python.
-On some Linux distributions it is a separate package, such as `python3-tk`.
+1. Install [Python](https://www.python.org/downloads/) 3.9 or newer. On Windows, tick
+   *Add python.exe to PATH* in the installer.
+2. Download this project (*Code → Download ZIP*) and unzip it.
+3. Double-click **`video2midi.bat`** on Windows or **`video2midi.command`** on macOS. On
+   Linux, run `./video2midi.command`.
 
-```
-pip install -r requirements.txt
-```
-
-or install the `video2midi` and `video2midi-gui` commands with `pip install .`.
+The first time, the launcher installs the two packages video2midi needs (NumPy and
+OpenCV), which takes a minute. After that it opens the window straight away. On Windows
+you can also drop video files onto `video2midi.bat` to open them in the window.
 
 To get a video, any downloader works, for example
 [yt-dlp](https://github.com/yt-dlp/yt-dlp): `yt-dlp -f "bv*[height<=720]" URL`.
 720p is plenty.
 
+## Install by hand
+
+```
+pip install -r requirements.txt
+```
+
+or `pip install .` for the `video2midi` and `video2midi-gui` commands. The window uses
+tkinter, which comes with Python. On some Linux distributions it is a separate package,
+such as `python3-tk`.
+
 ## The window
 
-Double-click `video2midi.pyw`, or run `python -m video2midi` with no arguments
-(`video2midi-gui` if you installed it with pip).
+Use the launcher, double-click `video2midi.pyw`, or run `python -m video2midi` with no
+arguments.
 
 1. **Add videos…** Each one is checked straight away. The *Keyboard* tab shows what was
    found: every key's sample area is outlined and the Cs are labelled.
