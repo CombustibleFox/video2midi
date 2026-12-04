@@ -27,7 +27,7 @@ def layout(first_midi, n_white, width, edges=None, lean_on=False):
 
 
 def render_video(path, notes, first_midi=21, n_white=52, w=1280, h=720, fps=30, kb_h=120,
-                 speed=300.0, intro_s=0.0, tail_s=1.0, glow=False, seam_px=0, labels=False, dim_black=False, dark_seam=False, outline_rows=0, key_gap_s=0.0, key_dark_s=0.0, white_level=240, left_white=False, right_key=None, effects=False, key_hold_s=0.0, uneven_keys=False):
+                 speed=300.0, intro_s=0.0, tail_s=1.0, glow=False, seam_px=0, labels=False, dim_black=False, dark_seam=False, outline_rows=0, key_gap_s=0.0, key_dark_s=0.0, white_level=240, left_white=False, right_key=None, effects=False, key_hold_s=0.0, uneven_keys=False, black_key_dark_s=None, black_seams=True):
     """notes: list of (pitch, on, off, 'R'|'L'). Notes start after intro_s."""
     edges = None
     if uneven_keys:  # keys of different widths on a keyboard inset from the frame edges, with shaded outer keys
@@ -45,7 +45,8 @@ def render_video(path, notes, first_midi=21, n_white=52, w=1280, h=720, fps=30, 
     for i, (p, a, b, hand) in enumerate(notes):  # key light drops out where the same key is struck again at once
         touch_prev = any(q == p and abs(b2 - a) < 1e-6 for q, a2, b2, _ in notes)
         touch_next = any(q == p and abs(a2 - b) < 1e-6 for q, a2, b2, _ in notes)
-        lit_window[i] = (a + (key_dark_s if touch_prev else 0.0), b - (key_dark_s if touch_next else 0.0) + key_hold_s)
+        dark = key_dark_s if black_key_dark_s is None or not keys[p][2] else black_key_dark_s
+        lit_window[i] = (a + (dark if touch_prev else 0.0), b - (dark if touch_next else 0.0) + key_hold_s)
     vw = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"MJPG"), fps, (w, h))
     assert vw.isOpened()
     ww = w / n_white
@@ -84,8 +85,9 @@ def render_video(path, notes, first_midi=21, n_white=52, w=1280, h=720, fps=30, 
             if black and dim_black:  # lit black keys can be dim in real videos (V ~ 130-150)
                 col = tuple(int(c * 0.62) for c in col)
             x0, x1 = int(xc - kw / 2), int(xc + kw / 2)
-            bottom = min(kb_y, kb_y - (a - t) * speed) - seam_px / 2
-            top = kb_y - (b - t) * speed + seam_px / 2
+            gap = seam_px if (black_seams or not black) else 0  # some videos show no gap between touching black bars
+            bottom = min(kb_y, kb_y - (a - t) * speed) - gap / 2
+            top = kb_y - (b - t) * speed + gap / 2
             if bottom > 0 and top < kb_y and bottom > top:
                 img[max(0, int(top)) : int(bottom), x0:x1] = col
                 if dark_seam and bottom - top > 8:  # low-res style: a thin dark line, still bar-colored

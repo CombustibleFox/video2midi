@@ -362,3 +362,37 @@ def test_uneven_keys_on_an_inset_keyboard_with_shaded_outer_keys(tmp_path):
     assert cal.white_edges[0] < 45 and cal.white_edges[-1] > 1280 - 45
     res = run_extraction(path, tmp_path, cal, s)
     assert sorted(n["pitch"] for n in res["notes"]) == sorted(p for p, *_ in notes)
+
+
+def test_black_keys_of_a_restruck_chord_start_with_the_rest(tmp_path):
+    """Repeated chords: touching black bars show no gap and the black key lights come back late; the black keys
+    must still start together with the white keys of the chord."""
+    notes = []
+    for k in range(4):
+        t = 0.5 + k * 0.4
+        for p in (61, 65, 68, 72):
+            notes.append((p, t, t + 0.4, "R"))
+    notes += [(40, 0.5, 2.1, "L"), (47, 0.5, 2.1, "L")]
+    path = tmp_path / "chords.avi"
+    render_video(path, notes, speed=300.0, seam_px=8, key_dark_s=0.04, black_key_dark_s=0.12, black_seams=False,
+                 dim_black=True)
+    s = Settings(quantize="off")
+    cal = run_calibration(path, tmp_path, s)
+    res = run_extraction(path, tmp_path, cal, s)
+    t0 = min(a for _, a, _, _ in notes)
+    for p, a, b, h in notes:
+        got = [n for n in res["notes"] if n["pitch"] == p and abs(n["start"] - (a - t0)) < 0.25]
+        assert got and abs(got[0]["start"] - (a - t0)) < 0.04, (p, a, got)
+
+
+def test_chord_alignment_leaves_a_real_late_restrike_alone():
+    from app.extract import _align_restruck_chords
+
+    fps = 30.0
+    # key 61 released at 1.0 and struck again at 1.2; key 65 is held the whole time (not struck again)
+    notes = [(61, 0.5, 1.0, 0), (61, 1.2, 1.6, 0), (65, 0.5, 1.6, 0)]
+    assert _align_restruck_chords(notes, fps) == notes
+    # but when 65 is struck again at 1.03 (a repeated chord), 61 joins it
+    notes2 = [(61, 0.5, 1.0, 0), (61, 1.2, 1.6, 0), (65, 0.5, 1.03, 0), (65, 1.03, 1.6, 0)]
+    out = _align_restruck_chords(notes2, fps)
+    assert out[0][2] == 1.03 and out[1][1] == 1.03

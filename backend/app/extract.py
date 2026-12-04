@@ -37,6 +37,7 @@ BRIDGE_CONTINUITY_DROP = 12  # percentage points the bar must thin out by for a 
 SEAM_LAG_MAX_GAP = 20  # frames; gaps between two notes that count when measuring the seam timing
 SEAM_LAG_REACH = 15  # frames; farthest a seam can be from its gap and still be matched to it
 SEAM_LAG_MIN_SAMPLES = 4
+CHORD_ALIGN_FRAMES = 8  # a key coming back on this many frames after the rest of its re-struck chord joins it
 MIN_BAR_ROWS = 8
 HOLE_ROWS = 4  # mask holes up to this tall inside a bar are closed
 NOISY_SEAMS_PER_NOTE = 5  # more seam candidates per note than this means the background is full of look-alikes
@@ -666,6 +667,43 @@ def labels_to_notes(L: Labels, s: Settings, n_colors: int) -> list[tuple[int, fl
                         en = st + max(length, min_frames)
                 if en - st >= min_frames:
                     out.append((pitch, (first_frame + st) / fps, (first_frame + en) / fps, val - 1))
+    return _align_restruck_chords(out, fps)
+
+
+def _align_restruck_chords(notes: list[tuple[int, float, float, int]], fps: float) -> list[tuple[int, float, float, int]]:
+    """Line up keys of a chord that is struck again.
+
+    When a chord repeats, some keys (often the narrow black ones, whose touching bars show no gap) are only seen
+    again once their light comes back on, a few frames after the others. If other keys of the same hand were struck
+    again in that gap, this key was too: its previous note ends and the new one starts with them."""
+    reach = CHORD_ALIGN_FRAMES / fps
+    touch = 2.0 / fps
+    by_pitch: dict[int, list[int]] = {}
+    for i, n in enumerate(notes):
+        by_pitch.setdefault(n[0], []).append(i)
+    for idxs in by_pitch.values():
+        idxs.sort(key=lambda i: notes[i][1])
+    # onsets that are themselves a key struck again straight after its previous note (a repeated chord)
+    restrikes: list[tuple[float, int, int]] = []  # (time, color, pitch)
+    for p, idxs in by_pitch.items():
+        for a, b in zip(idxs, idxs[1:]):
+            if 0 <= notes[b][1] - notes[a][2] <= touch:
+                restrikes.append((notes[b][1], notes[b][3], p))
+    out = list(notes)
+    for p, idxs in by_pitch.items():
+        for a, b in zip(idxs, idxs[1:]):
+            prev, cur = out[a], out[b]
+            gap = cur[1] - prev[2]
+            if not touch < gap <= reach:
+                continue
+            with_others = [t for t, c, q in restrikes if q != p and c == cur[3] and prev[2] - touch <= t < cur[1]]
+            if not with_others:
+                continue
+            t = min(with_others)
+            if t - prev[1] < touch:
+                continue
+            out[a] = (prev[0], prev[1], t, prev[3])
+            out[b] = (cur[0], t, cur[2], cur[3])
     return out
 
 
