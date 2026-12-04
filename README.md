@@ -46,14 +46,19 @@ it in your browser. Videos stay on your computer.
 2. **Check detection.** The page shows a frame with every key's sample area outlined
    (green on white keys, pink on black keys) and every C labelled. If the keyboard was
    missed or found in the wrong place, **drag across the keyboard** in the picture to show
-   where it is. If the notes come out an octave off, use the *Octave* buttons.
+   where it is. If the notes come out an octave off, use the *Octave* buttons. *Timing*
+   chooses between *Exact timing* (notes keep the times they were played at) and snapping
+   to 1/32, 1/16 or 1/8 notes for tidy sheet music.
 3. **Result.** A piano roll with playback (Space plays and pauses, ←/→ skip 2 seconds),
-   a button per track to hear it on its own, and downloads of the whole MIDI file or of a
+   beat and bar lines from the tempo written to the file, a button per track to hear it on
+   its own, and downloads of the whole MIDI file or of a
    single track. Files are named after the video. *Adjust and convert again* goes back
    to step 2 with everything kept.
 
 *More options* holds sensitivity, shortest note, colour difference between hands, part
-of the video and the tempo written to the file (the same options as the command line).
+of the video, a fixed tempo instead of the one found in the music, whether to follow tempo
+changes, and whether the file starts at the first note (the same options as the command
+line).
 *Tools* saves a clip or a frame of the original video, handy for showing someone a spot
 that came out wrong. Pick a theme in the top-right corner: Midnight, Daylight, Sheet
 Music, Neon Keys, or the playful Road Trip, Seaside Adventure and Fox Den.
@@ -81,7 +86,10 @@ python -m video2midi VIDEO [VIDEO or FOLDER ...] [options]
 | `--hue-tolerance DEG` | How different two colours must be to count as separate hands. Default 30. |
 | `--octave-shift N` | Move every note `N` octaves (see *Pitch* below). |
 | `--keyboard-rows TOP BOTTOM` | Only look for the keyboard between these pixel rows. |
-| `--bpm BPM` | Tempo written to the file. Note timing is the same either way. Default 120. |
+| `--bpm BPM` | Use this tempo instead of finding it in the music. |
+| `--steady-tempo` | Find one tempo for the whole piece instead of following tempo changes. |
+| `--grid 1/32\|1/16\|1/8\|1/4` | Snap notes to this note value (following the tempo). Default `off`: notes keep the times they were played at. |
+| `--keep-intro` | Start the file at the start of the video instead of at the first note. |
 | `--debug DIR` | Write `keyboard.png` (what was detected), `notes.png` (piano roll) and `info.txt`. |
 | `--gui` | Open the browser window with these videos already opened. |
 | `--tk` | Open the classic desktop window instead. |
@@ -114,6 +122,19 @@ python -m video2midi VIDEO [VIDEO or FOLDER ...] [options]
    shade, and then matched up. Tracks are ordered from lowest to highest, so two
    colours become *Left hand* and *Right hand*. A key that passes from one hand to the
    other without a gap is split into two notes.
+6. **Struck again.** Renderers show a repeated key as one or two dark frames, and the new
+   note starts on the first of them. When a key is struck again while its earlier note
+   still sounds (overlapping notes, common in recorded performances), many renderers also
+   darken it for a moment when the earlier note ends; that gap, which comes just as the
+   earlier note's chord is released, is joined up rather than starting another note.
+7. **Tempo.** The note onsets are matched against beat grids in 10-second windows, and
+   the most likely tempo for each window is chained into sections with as few tempo
+   changes as the music allows (a Viterbi pass). Each section's tempo is fitted to its
+   onsets by least squares, and a change is placed on a beat, a whole number of beats
+   after the previous one, counting from the first note. Note times never depend on the
+   tempo unless a grid is chosen: it only decides where beats and bars fall, so the file
+   lines up with the music in notation software and DAWs. The file starts on the first
+   note's beat (the intro is dropped).
 
 ## Pitch
 

@@ -79,7 +79,9 @@ def test_upload_check_convert_download(server, tmp_path) -> None:
 
 	assert call(server, 'GET', f'/api/jobs/{jid}/result')[0] == 409
 	assert call(server, 'POST', f'/api/jobs/{jid}/convert', {'start': 'soon'})[0] == 422
-	status, _ = call(server, 'POST', f'/api/jobs/{jid}/convert', {'hands': 'colour', 'sensitivity': 1, 'bpm': 100})
+	assert call(server, 'POST', f'/api/jobs/{jid}/convert', {'grid': '1/5'})[0] == 422
+	assert call(server, 'POST', f'/api/jobs/{jid}/convert', {'tempo': 1000})[0] == 422
+	status, _ = call(server, 'POST', f'/api/jobs/{jid}/convert', {'hands': 'colour', 'sensitivity': 1, 'tempo': None})
 	assert status == 200
 	assert wait(server, jid, {'done'})['status'] == 'done'
 
@@ -89,6 +91,10 @@ def test_upload_check_convert_download(server, tmp_path) -> None:
 	assert [t['name'] for t in res['tracks']] == ['Left hand', 'Right hand']
 	assert sum(t['count'] for t in res['tracks']) == len(res['notes'])
 	assert res['file_stem'] == 'My Song'
+	# Notes are reported at video times; the file starts at the first note.
+	first = min(n['start'] for n in res['notes'])
+	assert abs(first - min(n[1] for n in scene.notes)) < 0.05
+	assert 0 < res['tempo']['offset'] <= first + 1e-6 and res['tempo']['map'][0]['beat'] == 0
 
 	status, midi = call(server, 'GET', f'/api/jobs/{jid}/midi')
 	assert midi[:4] == b'MThd'
@@ -105,11 +111,21 @@ def test_upload_check_convert_download(server, tmp_path) -> None:
 	assert status == 200 and len(clip) > 1000
 
 	# One track, octave shift: convert again without searching again.
-	status, _ = call(server, 'POST', f'/api/jobs/{jid}/convert', {'hands': 'one', 'octave_shift': 1})
+	status, _ = call(
+		server,
+		'POST',
+		f'/api/jobs/{jid}/convert',
+		{'hands': 'one', 'octave_shift': 1, 'tempo': 100, 'grid': '1/16', 'trim': False},
+	)
 	assert wait(server, jid, {'done'})['status'] == 'done'
 	_, res2 = call(server, 'GET', f'/api/jobs/{jid}/result')
 	assert len(res2['tracks']) == 1
 	assert min(n['pitch'] for n in res2['notes']) == min(n['pitch'] for n in res['notes']) + 12
+	assert len(res2['tempo']['map']) == 1 and res2['tempo']['map'][0]['bpm'] == 100
+	assert -60 / 100 / 4 < res2['tempo']['offset'] <= 0
+	sixteenth = 60 / 100 / 4
+	in_file = [n['start'] - res2['tempo']['offset'] for n in res2['notes']]
+	assert all(abs(t / sixteenth - round(t / sixteenth)) < 1e-3 for t in in_file)
 
 	assert call(server, 'DELETE', f'/api/jobs/{jid}')[0] == 200
 	assert call(server, 'GET', f'/api/jobs/{jid}')[0] == 404

@@ -1,9 +1,11 @@
-"""Minimal Standard MIDI File writer and reader (no dependencies)."""
+"""Minimal Standard MIDI File writer and reader (no MIDI library needed)."""
 
 from __future__ import annotations
 
 import struct
 from typing import TYPE_CHECKING
+
+from .tempo import TempoMap
 
 if TYPE_CHECKING:
 	from collections.abc import Iterable
@@ -44,18 +46,24 @@ def _meta(kind: int, payload: bytes) -> bytes:
 def write_midi(
 	path: str,
 	notes: list[Note],
-	bpm: float = 120.0,
+	tempo: float | TempoMap = 120.0,
 	velocity: int = 80,
 	track_names: list[str] | None = None,
 	program: int = 0,
 ) -> None:
-	"""Write a type-1 MIDI file with one track (and channel) per `note.track`."""
-	ticks_per_sec = PPQ * bpm / 60
+	"""Write a type-1 MIDI file with one track (and channel) per `note.track`.
+
+	`tempo` is a BPM or a TempoMap with beat 0 at time 0; either way the notes sound at their own times.
+	"""
+	tm = tempo if isinstance(tempo, TempoMap) else TempoMap.constant(tempo)
+
+	def ticks(seconds: float) -> int:
+		return int(round(tm.beat_at(seconds) * PPQ))
+
 	tracks = sorted({n.track for n in notes}) or [0]
-	conductor = [
-		(0, 0, _meta(0x51, struct.pack('>I', int(round(60_000_000 / bpm)))[1:])),
-		(0, 0, _meta(0x58, bytes([4, 2, 24, 8]))),
-	]
+	conductor = [(0, 0, _meta(0x58, bytes([4, 2, 24, 8])))]
+	for beat, bpm in zip(tm.B, tm.bpms):
+		conductor.append((int(round(beat * PPQ)), 1, _meta(0x51, struct.pack('>I', int(round(60_000_000 / bpm)))[1:])))
 	chunks = [_track(conductor)]
 	for i, t in enumerate(tracks):
 		channel = i if i < 9 else i + 1  # skip the drum channel
@@ -68,8 +76,8 @@ def write_midi(
 		for n in notes:
 			if n.track != t:
 				continue
-			start = int(round(n.start * ticks_per_sec))
-			end = max(int(round(n.end * ticks_per_sec)), start + 1)
+			start = ticks(n.start)
+			end = max(ticks(n.end), start + 1)
 			events.append((start, 3, bytes([0x90 | channel, n.pitch, velocity])))
 			events.append((end, 2, bytes([0x80 | channel, n.pitch, 0])))
 		chunks.append(_track(events))

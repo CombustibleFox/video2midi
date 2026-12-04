@@ -13,6 +13,7 @@ from .debug import draw_keyboard, draw_piano_roll
 from .keyboard import Keyboard, KeyboardNotFoundError, find_keyboard
 from .midi import write_midi
 from .notes import Note, Settings, detect, extract
+from .tempo import TempoMap, timing
 from .video import Video
 
 if TYPE_CHECKING:
@@ -25,17 +26,22 @@ class Options:
 	end: float | None = None
 	keyboard_rows: tuple[int, int] | None = None
 	octave_shift: int = 0
-	bpm: float = 120.0
+	bpm: float | None = None  # fixed tempo; None finds it in the music
+	tempo_changes: bool = True  # follow tempo changes (when finding the tempo)
+	grid: str = 'off'  # snap notes to this grid ('1/16' etc.); 'off' keeps the times they were played at
+	trim: bool = True  # start the file at the first note rather than at the start of the video
 	debug_dir: str | None = None
 	settings: Settings = field(default_factory=Settings)
 
 
 @dataclass
 class Result:
-	notes: list[Note]
+	notes: list[Note]  # as written to the file
 	keyboard: Keyboard
 	info: dict
-	duration: float = 0.0
+	duration: float = 0.0  # of the part of the video read
+	tempo: TempoMap = field(default_factory=lambda: TempoMap.constant(120.0))
+	offset: float = 0.0  # video time of the file's time 0
 
 
 class Cancelled(Exception):
@@ -126,12 +132,20 @@ def convert(
 
 	info: dict = {}
 	notes = detect(times, colors, kb, options.settings, info)
+	notes, tempo, offset = timing(notes, options.bpm, options.tempo_changes, options.grid, options.trim)
 	names = track_names(notes)
-	write_midi(output, notes, bpm=options.bpm, track_names=names)
+	write_midi(output, notes, tempo, track_names=names)
 
 	tracks = sorted({n.track for n in notes})
 	summary = ', '.join(f'{names[i]}: {sum(n.track == t for n in notes)}' for i, t in enumerate(tracks))
 	log(f'{len(notes)} notes ({summary}) -> {output}')
+	changes = f', {len(tempo.bpms) - 1} tempo changes' if len(tempo.bpms) > 1 else ''
+	log(
+		f'tempo {tempo.bpm:g} BPM{changes}'
+		+ (f'; notes snapped to {options.grid} notes' if options.grid != 'off' else '')
+		+ (f'; the file starts at {offset:.2f} s of the video' if offset >= 0.005 else '')
+		+ (f'; the file starts {-offset:.2f} s before the video, on a beat' if offset <= -0.005 else ''),
+	)
 	if info.get('skipped_frames'):
 		log(f'skipped {info["skipped_frames"]} frames where the whole keyboard changed (cuts, fades)')
 	if options.debug_dir and notes:
@@ -141,4 +155,4 @@ def convert(
 		with open(os.path.join(options.debug_dir, 'info.txt'), 'w', encoding='utf-8') as f:
 			for k, v in info.items():
 				f.write(f'{k}: {v}\n')
-	return Result(notes, kb, info, float(times[-1]) if len(times) else 0.0)
+	return Result(notes, kb, info, float(times[-1]) if len(times) else 0.0, tempo, offset)

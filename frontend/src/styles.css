@@ -118,6 +118,8 @@ label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color:
 label.inline { flex-direction: row; align-items: center; gap: 6px; color: var(--text); }
 input, select { background: var(--field-bg); color: var(--text); border: max(1px, calc(var(--border-w) - 1px)) solid var(--line); border-radius: calc(var(--radius) - 4px); padding: 8px 10px; width: 100%; }
 label.inline select, label.inline input { width: auto; }
+label.check { flex-direction: row; align-items: center; gap: 8px; color: var(--text); align-self: end; padding-bottom: 8px; }
+label.check input { width: auto; }
 input[type=range] { padding: 0; accent-color: var(--accent); }
 input:disabled { opacity: .55; }
 fieldset { border: 0; padding: 0; margin: 0; } legend { font-weight: 700; margin-bottom: 6px; padding: 0; }

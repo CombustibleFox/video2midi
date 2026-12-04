@@ -1,6 +1,7 @@
 /** Talking to the local video2midi server (video2midi/server.py). */
 
 export type Hands = "colour" | "one" | "split";
+export type Grid = "off" | "1/8" | "1/16" | "1/32";
 
 /** Conversion options. Remembered between visits (except the octave shift, which belongs to one video). */
 export interface Options {
@@ -11,7 +12,10 @@ export interface Options {
   hue_tolerance: number; // degrees
   start: string; // "" or m:ss
   end: string;
-  bpm: number; // tempo written to the file; note timing is unchanged
+  tempo: number | null; // fixed tempo in BPM; null finds it in the music
+  tempo_changes: boolean; // follow tempo changes when finding the tempo
+  grid: Grid; // snap notes to this note value; "off" keeps the times they were played at
+  trim: boolean; // start the file at the first note
 }
 
 export const DEFAULT_OPTIONS: Options = {
@@ -22,7 +26,10 @@ export const DEFAULT_OPTIONS: Options = {
   hue_tolerance: 30,
   start: "",
   end: "",
-  bpm: 120,
+  tempo: null,
+  tempo_changes: true,
+  grid: "off",
+  trim: true,
 };
 
 export type Status = "queued" | "downloading" | "finding" | "ready" | "reading" | "detecting" | "done" | "error";
@@ -83,6 +90,13 @@ export interface Track {
   count: number;
 }
 
+/** Tempo anchors: from `time` (video seconds) on, beat `beat` of the file, at `bpm`. */
+export interface TempoPoint {
+  time: number;
+  beat: number;
+  bpm: number;
+}
+
 export interface Result {
   title: string;
   file_stem: string;
@@ -90,6 +104,7 @@ export interface Result {
   tracks: Track[];
   notes: NoteOut[];
   keyboard: { low: number; high: number; low_name: string; high_name: string };
+  tempo: { bpm: number; offset: number; map: TempoPoint[] }; // offset: video time where the file starts
   info: Record<string, number>;
   log: string[];
 }

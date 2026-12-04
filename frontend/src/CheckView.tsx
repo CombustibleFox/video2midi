@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { getKeyboard, imageUrl, JobState, KeyboardInfo, Options, searchKeyboard } from "./api";
 import ClipDownload from "./ClipDownload";
 import HandsChips from "./HandsChips";
+import TimingChips from "./TimingChips";
 import { fmtTime, noteName } from "./notes";
 import SettingsPanel from "./SettingsPanel";
 import { refreshJob } from "./useJob";
@@ -154,6 +155,10 @@ export default function CheckView({ job, options, onOptions, octave, onOctave, o
       <div className="timing-row">
         <strong>Hands</strong>
         <HandsChips value={options} onChange={onOptions} />
+      </div>
+      <div className="timing-row">
+        <strong>Timing</strong>
+        <TimingChips value={options} onChange={onOptions} />
       </div>
 
       {error && <p className="notice err" role="alert">{error}</p>}

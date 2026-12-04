@@ -19,6 +19,7 @@ const INFO_LABELS: Record<string, string> = {
   white_threshold: "White key threshold",
   black_threshold: "Black key threshold",
   skipped_frames: "Frames skipped (cuts, fades)",
+  rejoined_notes: "Held notes joined up (key went dark when an overlapping note ended)",
 };
 
 export default function ResultView({ jobId, themeId, onAdjust, onReset }: Props) {
@@ -116,7 +117,10 @@ export default function ResultView({ jobId, themeId, onAdjust, onReset }: Props)
     setMuted(next);
     restartWith(next);
   };
-  const infoRows = Object.entries(res.info).filter(([k]) => k in INFO_LABELS);
+  const infoRows = Object.entries(res.info).filter(([k]) => k in INFO_LABELS && (k !== "rejoined_notes" || res.info[k] > 0));
+  const changes = res.tempo.map.length - 1;
+  const tempoTitle = res.tempo.map.map((p) => `${fmtTime(p.time)}: ${Math.round(p.bpm)} BPM`).join("\n")
+    + (res.tempo.offset > 0.05 ? `\nThe file starts at ${fmtTime(res.tempo.offset)} of the video, on the first note.` : "");
 
   return (
     <div className="card result">
@@ -129,6 +133,7 @@ export default function ResultView({ jobId, themeId, onAdjust, onReset }: Props)
           <li key={i}><b style={{ color: cssColor(i) }}>{t.count}</b><span>{t.name.toLowerCase()}</span></li>
         ))}
         <li><b>{fmtTime(Math.max(0, duration - first))}</b><span>of music</span></li>
+        <li title={tempoTitle}><b>{Math.round(res.tempo.bpm)}</b><span>BPM{changes ? ` · ${changes} tempo change${changes > 1 ? "s" : ""}` : ""}</span></li>
         <li><b>{res.keyboard.low_name}–{res.keyboard.high_name}</b><span>keyboard</span></li>
       </ul>
 
@@ -166,13 +171,13 @@ export default function ResultView({ jobId, themeId, onAdjust, onReset }: Props)
               </select>
             </label>
           </div>
-          <PianoRoll notes={res.notes} duration={duration} time={time} zoom={zoom} colors={colors} muted={muted} onSeek={seek}
+          <PianoRoll notes={res.notes} duration={duration} time={time} zoom={zoom} colors={colors} muted={muted} onSeek={seek} tempo={res.tempo.map}
             redraw={themeId} jumpTo={Math.max(0, first - 1)} />
           <div className="roll-tools">
             <label className="inline">Zoom
               <input type="range" min={20} max={240} value={zoom} onChange={(e) => setZoom(Number(e.target.value))} />
             </label>
-            <span className="muted small">Click the roll to jump · Space plays/pauses · ←/→ skip 2 s</span>
+            <span className="muted small">Lines mark the beats and bars written to the file · Click the roll to jump · Space plays/pauses · ←/→ skip 2 s</span>
           </div>
         </>
       ) : (

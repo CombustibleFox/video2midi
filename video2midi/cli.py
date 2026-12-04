@@ -11,6 +11,7 @@ from . import __version__
 from .convert import Options, convert
 from .keyboard import KeyboardNotFoundError, parse_note
 from .notes import Settings
+from .tempo import GRIDS
 
 VIDEO_EXTS = ('.mp4', '.mkv', '.webm', '.avi', '.mov', '.m4v', '.mpg', '.mpeg', '.flv', '.wmv')
 
@@ -63,8 +64,20 @@ def build_parser() -> argparse.ArgumentParser:
 		help='only look for the keyboard between these pixel rows',
 	)
 	p.add_argument(
-		'--bpm', type=float, default=120.0, help='tempo written to the file; note timing is unchanged (default 120)'
+		'--bpm',
+		type=float,
+		default=None,
+		help='tempo written to the file (default: found in the music, with any tempo changes); '
+		'note timing is unchanged unless --grid is given',
 	)
+	p.add_argument('--steady-tempo', action='store_true', help='find one tempo for the whole piece, no tempo changes')
+	p.add_argument(
+		'--grid',
+		choices=['off', *GRIDS],
+		default='off',
+		help='snap notes to this note value, following the tempo (default off: keep the times they were played at)',
+	)
+	p.add_argument('--keep-intro', action='store_true', help='start the file at the start of the video, not at the first note')
 	p.add_argument('--debug', metavar='DIR', help='write keyboard.png, notes.png and info.txt for each video into DIR')
 	p.add_argument('--gui', action='store_true', help='open the browser window, with any given videos already opened')
 	p.add_argument('--tk', action='store_true', help='open the classic desktop window instead of the browser one')
@@ -128,6 +141,9 @@ def main(argv: list[str] | None = None) -> int:
 			keyboard_rows=tuple(args.keyboard_rows) if args.keyboard_rows else None,
 			octave_shift=args.octave_shift,
 			bpm=args.bpm,
+			tempo_changes=not args.steady_tempo,
+			grid=args.grid,
+			trim=not args.keep_intro,
 			debug_dir=debug,
 			settings=Settings(
 				sensitivity=args.sensitivity,

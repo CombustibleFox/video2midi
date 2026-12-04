@@ -50,6 +50,7 @@ from .media import (
 )
 from .midi import write_midi
 from .notes import Settings
+from .tempo import GRIDS
 from .video import Video
 
 if TYPE_CHECKING:
@@ -109,7 +110,6 @@ class Job:
 	rows: tuple[int, int] | None = None  # band the user marked
 	result: Result | None = None
 	names: list[str] = field(default_factory=list)
-	bpm: float = 120.0
 	log: list[str] = field(default_factory=list)
 	cancel: threading.Event = field(default_factory=threading.Event)
 	lock: threading.Lock = field(default_factory=threading.Lock)
@@ -284,15 +284,21 @@ def parse_options(d: dict, job: Job) -> Options:
 		sensitivity = float(d.get('sensitivity', 1.0))
 		min_duration = float(d.get('min_duration', 0.03))
 		hue_tolerance = float(d.get('hue_tolerance', 30.0))
-		bpm = float(d.get('bpm', 120.0))
+		tempo = d.get('tempo')
+		bpm = float(tempo) if tempo not in (None, '', 0) else None
+		grid = str(d.get('grid') or 'off')
+		if grid != 'off' and grid not in GRIDS:
+			raise ValueError(f'the grid must be off or one of {", ".join(GRIDS)}')
 		octave = int(d.get('octave_shift', 0))
 	except (ValueError, TypeError, IndexError) as e:
 		detail = (
 			str(e) if isinstance(e, ValueError) and ' ' in str(e) else 'check the options: times look like 1:15, notes like C4'
 		)
 		raise ApiError(422, _sentence(ValueError(detail))) from e
-	if not 0.2 <= sensitivity <= 5 or not 0 <= min_duration <= 5 or not 1 <= hue_tolerance <= 180 or not 20 <= bpm <= 400:
+	if not 0.2 <= sensitivity <= 5 or not 0 <= min_duration <= 5 or not 1 <= hue_tolerance <= 180:
 		raise ApiError(422, 'An option is out of range.')
+	if bpm is not None and not 20 <= bpm <= 400:
+		raise ApiError(422, 'The tempo must be between 20 and 400 BPM.')
 	if not -4 <= octave <= 4:
 		raise ApiError(422, 'The octave shift must be between -4 and 4.')
 	return Options(
@@ -301,6 +307,9 @@ def parse_options(d: dict, job: Job) -> Options:
 		keyboard_rows=job.rows,
 		octave_shift=octave,
 		bpm=bpm,
+		tempo_changes=bool(d.get('tempo_changes', True)),
+		grid=grid,
+		trim=bool(d.get('trim', True)),
 		settings=Settings(
 			sensitivity=sensitivity,
 			min_duration=min_duration,
@@ -353,6 +362,7 @@ def result_json(job: Job) -> dict:
 			}
 		)
 	keys = result.keyboard.keys
+	tm, off = result.tempo, result.offset
 	return {
 		'title': job.title,
 		'file_stem': job.file_stem,
@@ -361,14 +371,20 @@ def result_json(job: Job) -> dict:
 		'notes': [
 			{
 				'pitch': n.pitch,
-				'start': round(n.start, 4),
-				'end': round(n.end, 4),
+				'start': round(n.start + off, 4),
+				'end': round(n.end + off, 4),
 				'track': index[n.track],
 				'color': _hex(n.color),
 			}
 			for n in result.notes
 		],
 		'keyboard': {'low': keys[0].note, 'high': keys[-1].note, 'low_name': keys[0].name, 'high_name': keys[-1].name},
+		'tempo': {
+			'bpm': tm.bpm,
+			'offset': round(off, 4),
+			# video times; beats count from the file's start
+			'map': [{**a, 'time': round(a['time'] + off, 4)} for a in tm.to_list()],
+		},
 		'info': result.info,
 		'log': [line.replace(job.dir + os.sep, '') for line in job.log],
 	}
@@ -384,7 +400,7 @@ def track_midi(job: Job, track: int) -> tuple[str, str]:
 	name = job.names[track] if track < len(job.names) else f'Track {track + 1}'
 	path = os.path.join(job.dir, f'track{track}.mid')
 	notes = [n for n in result.notes if n.track == tracks[track]]
-	write_midi(path, notes, bpm=job.bpm, track_names=[name])
+	write_midi(path, notes, result.tempo, track_names=[name])
 	return path, name
 
 
@@ -652,7 +668,7 @@ class Handler(BaseHTTPRequestHandler):
 		if job.keyboard is None or job.image is None:
 			raise ApiError(409, 'Find the keyboard first.')
 		options = parse_options(self._body(), job)
-		job.update(bpm=options.bpm, status='reading', progress=0.0, message='Reading the keys in every frame', error='')
+		job.update(status='reading', progress=0.0, message='Reading the keys in every frame', error='')
 		_background(convert_job, job, options)
 		self._json(job.snapshot())
 

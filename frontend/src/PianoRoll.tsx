@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { NoteOut } from "./api";
+import type { NoteOut, TempoPoint } from "./api";
 import { isBlack, noteName } from "./notes";
 
 interface Props {
@@ -12,10 +12,28 @@ interface Props {
   onSeek: (t: number) => void;
   redraw: string; // changes when the theme changes
   jumpTo?: number; // scroll here when the roll first appears
+  tempo?: TempoPoint[]; // draws beat and bar lines
+}
+
+/** Video times of the beats between t0 and t1 (with their beat numbers), from the tempo map. */
+function beatsBetween(map: TempoPoint[], t0: number, t1: number): [number, number][] {
+  const out: [number, number][] = [];
+  for (let i = 0; i < map.length; i++) {
+    const p = map[i];
+    const spb = 60 / p.bpm;
+    const until = i + 1 < map.length ? map[i + 1].time : Infinity;
+    if (until < t0) continue;
+    if (p.time > t1) break;
+    let b = Math.ceil(p.beat + Math.max(0, (t0 - p.time) / spb) - 1e-6);
+    for (let t = p.time + (b - p.beat) * spb; t <= t1 && t < until - 1e-6; b++, t = p.time + (b - p.beat) * spb) {
+      if (b >= 0 && out.length < 5000) out.push([t, b]);
+    }
+  }
+  return out;
 }
 
 /** Piano roll drawn only for the visible window, so long pieces stay sharp at any zoom. */
-export default function PianoRoll({ notes, duration, zoom, time, colors, muted, onSeek, redraw, jumpTo }: Props) {
+export default function PianoRoll({ notes, duration, zoom, time, colors, muted, onSeek, redraw, jumpTo, tempo }: Props) {
   const scroller = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const [scroll, setScroll] = useState(0);
@@ -63,6 +81,15 @@ export default function PianoRoll({ notes, duration, zoom, time, colors, muted, 
       }
     }
     const t0 = scroll / zoom, t1 = (scroll + viewW) / zoom;
+    if (tempo?.length && zoom * 60 / Math.max(...tempo.map((p) => p.bpm)) >= 6) {
+      // beats, with every fourth (the bar, in the file's 4/4) stronger
+      for (const [t, b] of beatsBetween(tempo, t0, t1)) {
+        g.fillStyle = octave;
+        g.globalAlpha = b % 4 === 0 ? 0.9 : 0.35;
+        g.fillRect(Math.round(t * zoom - scroll), 0, 1, height);
+      }
+      g.globalAlpha = 1;
+    }
     for (const n of notes) {
       if (n.end < t0 || n.start > t1) continue;
       const x = n.start * zoom - scroll;
@@ -76,7 +103,7 @@ export default function PianoRoll({ notes, duration, zoom, time, colors, muted, 
       }
     }
     g.globalAlpha = 1;
-  }, [notes, zoom, scroll, viewW, height, lo, hi, row, colors, muted, redraw]);
+  }, [notes, zoom, scroll, viewW, height, lo, hi, row, colors, muted, redraw, tempo]);
 
   // keep the playhead in view while playing
   useEffect(() => {

@@ -281,9 +281,75 @@ def detect(
 					)
 				)
 
+	notes = restrikes(notes, frame_dt, info)
 	_assign_tracks(notes, settings)
 	notes.sort(key=lambda n: (n.start, n.pitch))
 	return notes
+
+
+RESTRIKE_FRAMES = 2.5  # a key dark for at most this many frames between two notes was struck again
+REJOIN_AFTER = 0.25  # seconds; see `restrikes`
+
+
+def restrikes(notes: list[Note], frame_dt: float, info: dict | None = None) -> list[Note]:
+	"""Fix up keys that were struck again while lit.
+
+	Renderers show a repeated key as one or two dark frames, and the new note starts with the
+	first dark frame, not when the key lights up again: start it there.
+
+	When a key is struck again while its earlier note still sounds (overlapping notes, common in
+	recorded performances), many renderers also darken the key for a moment when the earlier note
+	ends, although the newer one is still held. That shows up as a second short gap soon after the
+	first, exactly when the chord the earlier note belonged to is released. Such a gap is joined up
+	instead of starting yet another note.
+	"""
+	gap_max = RESTRIKE_FRAMES * frame_dt
+	tol = 1.5 * frame_dt
+	by_pitch: dict[int, list[Note]] = {}
+	for n in sorted(notes, key=lambda n: n.start):
+		by_pitch.setdefault(n.pitch, []).append(n)
+	starts = sorted(notes, key=lambda n: n.start)
+	start_times = np.array([n.start for n in starts])
+
+	# Onsets first, so notes struck together line up for the chord test below.
+	struck_again: set[int] = set()
+	for ns in by_pitch.values():
+		for prev, n in zip(ns, ns[1:]):
+			if 0 <= n.start - prev.end <= gap_max:
+				n.start = prev.end
+				struck_again.add(id(n))
+	start_times = np.array([n.start for n in starts])
+	order = np.argsort(start_times)
+	starts = [starts[i] for i in order]
+	start_times = start_times[order]
+
+	def chord_released(first: Note, at: float) -> bool:
+		"""Did a note struck together with `first` (other key) end at `at`?"""
+		lo, hi = np.searchsorted(start_times, [first.start - tol, first.start + tol])
+		return any(m.pitch != first.pitch and abs(m.end - at) <= tol for m in starts[lo:hi])
+
+	out: list[Note] = []
+	rejoined = 0
+	for ns in by_pitch.values():
+		kept: list[Note] = []
+		for n in ns:
+			if len(kept) >= 2 and id(n) in struck_again:
+				a, b = kept[-2], kept[-1]
+				if (
+					id(b) in struck_again
+					and b.end - b.start <= REJOIN_AFTER
+					and b.track == n.track
+					and b.start == a.end
+					and chord_released(a, b.end)
+				):
+					b.end = n.end
+					rejoined += 1
+					continue
+			kept.append(n)
+		out.extend(kept)
+	if info is not None:
+		info['rejoined_notes'] = rejoined
+	return out
 
 
 def _assign_tracks(notes: list[Note], settings: Settings) -> None:

@@ -33,9 +33,19 @@ export default function SettingsPanel({ value, onChange }: Props) {
         Stop at (m:ss)
         <input placeholder="end of video" value={value.end} onChange={(e) => set({ end: e.target.value })} />
       </label>
-      <label title="The tempo written to the file, so a music program's bars line up. Note timing is the same either way.">
-        Tempo written to the file (BPM)
-        <input type="number" min={20} max={400} value={value.bpm} onChange={(e) => set({ bpm: num(e.target.value, 120) })} />
+      <label title="Leave empty to find the tempo in the music. With exact timing, notes keep their times and only the tempo written in the file changes.">
+        Tempo (BPM)
+        <input type="number" min={20} max={400} placeholder="find it" value={value.tempo ?? ""}
+          onChange={(e) => set({ tempo: e.target.value.trim() === "" ? null : num(e.target.value, 120) })} />
+      </label>
+      <label className="check" title="Follow slowing down, speeding up and new sections with tempo changes in the file. Off writes one steady tempo. A fixed tempo also turns this off.">
+        <input type="checkbox" checked={value.tempo_changes && value.tempo == null} disabled={value.tempo != null}
+          onChange={(e) => set({ tempo_changes: e.target.checked })} />
+        Follow tempo changes
+      </label>
+      <label className="check" title="Start the file at the first note, on a beat, rather than at the start of the video (which may have an intro).">
+        <input type="checkbox" checked={value.trim} onChange={(e) => set({ trim: e.target.checked })} />
+        Start the file at the first note
       </label>
     </div>
   );
