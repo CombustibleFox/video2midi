@@ -366,13 +366,14 @@ def result_json(job: Job) -> dict:
 	return {
 		'title': job.title,
 		'file_stem': job.file_stem,
-		'duration': result.duration,
+		'duration': result.duration,  # of the video
+		'video_offset': round(off, 4),  # times here are the file's (it starts at the first note): video time = time + this
 		'tracks': info,
 		'notes': [
 			{
 				'pitch': n.pitch,
-				'start': round(n.start + off, 4),
-				'end': round(n.end + off, 4),
+				'start': round(n.start, 4),
+				'end': round(n.end, 4),
 				'track': index[n.track],
 				'color': _hex(n.color),
 			}
@@ -382,8 +383,7 @@ def result_json(job: Job) -> dict:
 		'tempo': {
 			'bpm': tm.bpm,
 			'offset': round(off, 4),
-			# video times; beats count from the file's start
-			'map': [{**a, 'time': round(a['time'] + off, 4)} for a in tm.to_list()],
+			'map': tm.to_list(),
 		},
 		'info': result.info,
 		'log': [line.replace(job.dir + os.sep, '') for line in job.log],

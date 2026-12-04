@@ -78,7 +78,7 @@ export interface KeyboardInfo {
 
 export interface NoteOut {
   pitch: number;
-  start: number; // seconds of video time
+  start: number; // seconds into the MIDI file (video time = this + Result.video_offset)
   end: number;
   track: number;
   color: string; // as seen in the video
@@ -90,7 +90,7 @@ export interface Track {
   count: number;
 }
 
-/** Tempo anchors: from `time` (video seconds) on, beat `beat` of the file, at `bpm`. */
+/** Tempo anchors: from `time` (seconds into the file) on, beat `beat` of the file, at `bpm`. */
 export interface TempoPoint {
   time: number;
   beat: number;
@@ -100,11 +100,12 @@ export interface TempoPoint {
 export interface Result {
   title: string;
   file_stem: string;
-  duration: number;
+  duration: number; // of the video
+  video_offset: number; // where the file starts in the video: the intro before the first note is trimmed off
   tracks: Track[];
   notes: NoteOut[];
   keyboard: { low: number; high: number; low_name: string; high_name: string };
-  tempo: { bpm: number; offset: number; map: TempoPoint[] }; // offset: video time where the file starts
+  tempo: { bpm: number; offset: number; map: TempoPoint[] };
   info: Record<string, number>;
   log: string[];
 }

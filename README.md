@@ -51,9 +51,10 @@ it in your browser. Videos stay on your computer.
    to 1/32, 1/16 or 1/8 notes for tidy sheet music.
 3. **Result.** A piano roll with playback (Space plays and pauses, ←/→ skip 2 seconds),
    beat and bar lines from the tempo written to the file, a button per track to hear it on
-   its own, and downloads of the whole MIDI file or of a
-   single track. Files are named after the video. *Adjust and convert again* goes back
-   to step 2 with everything kept.
+   its own, and downloads of the whole MIDI file or of a single track. Files are named
+   after the video. Like the MIDI file, the roll starts at the first note: the intro before
+   it is trimmed off (untick *Start the file at the first note* to keep it). *Adjust and
+   convert again* goes back to step 2 with everything kept.
 
 *More options* holds sensitivity, shortest note, colour difference between hands, part
 of the video, a fixed tempo instead of the one found in the music, whether to follow tempo

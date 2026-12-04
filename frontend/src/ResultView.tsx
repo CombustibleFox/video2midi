@@ -120,12 +120,18 @@ export default function ResultView({ jobId, themeId, onAdjust, onReset }: Props)
   const infoRows = Object.entries(res.info).filter(([k]) => k in INFO_LABELS && (k !== "rejoined_notes" || res.info[k] > 0));
   const changes = res.tempo.map.length - 1;
   const tempoTitle = res.tempo.map.map((p) => `${fmtTime(p.time)}: ${Math.round(p.bpm)} BPM`).join("\n")
-    + (res.tempo.offset > 0.05 ? `\nThe file starts at ${fmtTime(res.tempo.offset)} of the video, on the first note.` : "");
+    + (res.video_offset >= 0.05 ? `\nThe file starts at ${fmtTime(res.video_offset)} of the video, on the first note.` : "");
 
   return (
     <div className="card result">
       <h2>{res.notes.length ? "Your MIDI is ready 🎉" : "No notes found"}</h2>
       {res.title && <p className="muted small" title="Downloads are named after the video">{res.title}</p>}
+      {res.video_offset >= 0.5 && (
+        <p className="muted small">
+          The {fmtTime(res.video_offset)} before the first note is trimmed off: the MIDI file and the piano roll start with the music.
+          (To keep it, untick <i>Start the file at the first note</i> under More options.)
+        </p>
+      )}
 
       <ul className="stats">
         <li><b>{res.notes.length}</b><span>notes</span></li>
@@ -196,7 +202,7 @@ export default function ResultView({ jobId, themeId, onAdjust, onReset }: Props)
         )}
         <pre className="log">{res.log.join("\n")}</pre>
       </details>
-      <ClipDownload jobId={jobId} playhead={time} />
+      <ClipDownload jobId={jobId} playhead={time} offset={res.video_offset} />
     </div>
   );
 }

@@ -4,13 +4,15 @@ import { fmtTime } from "./notes";
 
 interface Props {
   jobId: string;
-  /** Piano-roll playhead (video seconds), to start the clip there. */
+  /** Piano-roll playhead (seconds into the MIDI file), to start the clip there. */
   playhead?: number;
+  /** Where the MIDI file starts in the video (the trimmed intro). */
+  offset?: number;
 }
 
 /** Save a short clip or one frame of the original video, e.g. to show someone a spot that came out wrong. */
-export default function ClipDownload({ jobId, playhead }: Props) {
-  const [start, setStart] = useState(0);
+export default function ClipDownload({ jobId, playhead, offset = 0 }: Props) {
+  const [start, setStart] = useState(() => Math.max(0, Math.round(offset * 10) / 10));
   const [length, setLength] = useState(20);
   const [busy, setBusy] = useState<"clip" | "frame" | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -41,10 +43,11 @@ export default function ClipDownload({ jobId, playhead }: Props) {
           <input type="number" min={1} max={60} value={length} onChange={(e) => setLength(Math.min(60, Math.max(1, Number(e.target.value) || 20)))} />
         </label>
       </div>
-      <p className="muted">Starts at {fmtTime(start)} in the video. Piano-roll times are video times.</p>
+      <p className="muted">Starts at {fmtTime(start)} in the video.{playhead !== undefined && Math.abs(offset) >= 0.05
+        ? ` The piano roll starts at the first note, ${fmtTime(Math.max(0, offset))} into the video.` : ""}</p>
       <div className="row">
         {playhead !== undefined && (
-          <button type="button" onClick={() => setStart(Math.max(0, Math.round((playhead - 1) * 10) / 10))}>Use playhead (1 s earlier)</button>
+          <button type="button" onClick={() => setStart(Math.max(0, Math.round((playhead + offset - 1) * 10) / 10))}>Use playhead (1 s earlier)</button>
         )}
         <button type="button" disabled={busy !== null} onClick={() => run("clip")}>{busy === "clip" ? "Cutting clip…" : "Download clip (.mp4)"}</button>
         <button type="button" disabled={busy !== null} onClick={() => run("frame")}>{busy === "frame" ? "Grabbing frame…" : "Download frame (.png)"}</button>

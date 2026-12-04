@@ -91,10 +91,15 @@ def test_upload_check_convert_download(server, tmp_path) -> None:
 	assert [t['name'] for t in res['tracks']] == ['Left hand', 'Right hand']
 	assert sum(t['count'] for t in res['tracks']) == len(res['notes'])
 	assert res['file_stem'] == 'My Song'
-	# Notes are reported at video times; the file starts at the first note.
+	# The intro is trimmed off: times start at the first note, and video_offset maps them back.
 	first = min(n['start'] for n in res['notes'])
-	assert abs(first - min(n[1] for n in scene.notes)) < 0.05
-	assert 0 < res['tempo']['offset'] <= first + 1e-6 and res['tempo']['map'][0]['beat'] == 0
+	assert first < 0.05
+	assert abs(first + res['video_offset'] - min(n[1] for n in scene.notes)) < 0.05
+	assert res['video_offset'] == res['tempo']['offset'] and res['tempo']['map'][0] == {
+		**res['tempo']['map'][0],
+		'time': 0.0,
+		'beat': 0.0,
+	}
 
 	status, midi = call(server, 'GET', f'/api/jobs/{jid}/midi')
 	assert midi[:4] == b'MThd'
@@ -124,7 +129,7 @@ def test_upload_check_convert_download(server, tmp_path) -> None:
 	assert len(res2['tempo']['map']) == 1 and res2['tempo']['map'][0]['bpm'] == 100
 	assert -60 / 100 / 4 < res2['tempo']['offset'] <= 0
 	sixteenth = 60 / 100 / 4
-	in_file = [n['start'] - res2['tempo']['offset'] for n in res2['notes']]
+	in_file = [n['start'] for n in res2['notes']]
 	assert all(abs(t / sixteenth - round(t / sixteenth)) < 1e-3 for t in in_file)
 
 	assert call(server, 'DELETE', f'/api/jobs/{jid}')[0] == 200
