@@ -1,5 +1,6 @@
-"""Double-click to open the video2midi window (no console on Windows).
+"""Double-click to open video2midi in your web browser (no console window on Windows).
 
+It stops by itself a few minutes after its browser tab is closed.
 video2midi.bat / video2midi.command do the same and also install what is missing.
 """
 
@@ -10,7 +11,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
 try:
-	from video2midi.gui import main
+	from video2midi.server import gui_main
 except ImportError as e:
 	message = (
 		f'video2midi could not start: {e}.\n\n'
@@ -28,4 +29,4 @@ except ImportError as e:
 		print(message, file=sys.stderr)
 	sys.exit(1)
 
-sys.exit(main())
+sys.exit(gui_main())

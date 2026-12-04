@@ -1,0 +1,159 @@
+/** Talking to the local video2midi server (video2midi/server.py). */
+
+export type Hands = "colour" | "one" | "split";
+
+/** Conversion options. Remembered between visits (except the octave shift, which belongs to one video). */
+export interface Options {
+  hands: Hands;
+  split_at: string; // e.g. "C4"; used when hands is "split"
+  sensitivity: number; // >1 catches fainter key lighting, <1 is stricter
+  min_duration: number; // seconds
+  hue_tolerance: number; // degrees
+  start: string; // "" or m:ss
+  end: string;
+  bpm: number; // tempo written to the file; note timing is unchanged
+}
+
+export const DEFAULT_OPTIONS: Options = {
+  hands: "colour",
+  split_at: "C4",
+  sensitivity: 1,
+  min_duration: 0.03,
+  hue_tolerance: 30,
+  start: "",
+  end: "",
+  bpm: 120,
+};
+
+export type Status = "queued" | "downloading" | "finding" | "ready" | "reading" | "detecting" | "done" | "error";
+export const WORKING: Status[] = ["queued", "downloading", "finding", "reading", "detecting"];
+
+export interface JobState {
+  id: string;
+  title: string;
+  status: Status;
+  progress: number;
+  message: string;
+  error: string | null;
+  version: number;
+  has_keyboard: boolean;
+  has_image: boolean;
+  has_result: boolean;
+}
+
+export interface Key {
+  note: number;
+  black: boolean;
+  x0: number;
+  x1: number;
+}
+
+export interface KeyboardInfo {
+  found: boolean;
+  error: string;
+  rows: [number, number] | null; // the band the user marked
+  image: { width: number; height: number; version: number };
+  video: { width?: number; height?: number; fps?: number; duration?: number };
+  keyboard: {
+    top: number;
+    black_bottom: number;
+    bottom: number;
+    left: number;
+    right: number;
+    white_rows: [number, number];
+    black_rows: [number, number];
+    confidence: number;
+    keys: Key[];
+  } | null;
+}
+
+export interface NoteOut {
+  pitch: number;
+  start: number; // seconds of video time
+  end: number;
+  track: number;
+  color: string; // as seen in the video
+}
+
+export interface Track {
+  name: string;
+  color: string; // typical note colour in the video
+  count: number;
+}
+
+export interface Result {
+  title: string;
+  file_stem: string;
+  duration: number;
+  tracks: Track[];
+  notes: NoteOut[];
+  keyboard: { low: number; high: number; low_name: string; high_name: string };
+  info: Record<string, number>;
+  log: string[];
+}
+
+async function check(r: Response) {
+  if (!r.ok) {
+    let msg = r.statusText || `Error ${r.status}`;
+    try {
+      const body = await r.json();
+      if (typeof body.detail === "string") msg = body.detail;
+    } catch {
+      /* not json */
+    }
+    throw new Error(msg);
+  }
+  return r;
+}
+
+async function call<T>(method: string, url: string, body?: unknown): Promise<T> {
+  let r: Response;
+  try {
+    r = await fetch(url, {
+      method,
+      headers: body === undefined ? undefined : { "Content-Type": "application/json" },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  } catch {
+    throw new Error("video2midi is not running any more. Start it again and reload this page.");
+  }
+  return (await check(r)).json();
+}
+
+export const createFromUrl = (url: string) => call<JobState>("POST", "api/jobs", { url });
+
+export async function createFromFile(file: File): Promise<JobState> {
+  const r = await fetch("api/jobs", { method: "POST", headers: { "X-Filename": encodeURIComponent(file.name) }, body: file });
+  return (await check(r)).json();
+}
+
+export const getJob = (id: string) => call<JobState>("GET", `api/jobs/${id}`);
+export const getKeyboard = (id: string) => call<KeyboardInfo>("GET", `api/jobs/${id}/keyboard`);
+export const searchKeyboard = (id: string, rows: [number, number] | null) => call<JobState>("POST", `api/jobs/${id}/keyboard`, { rows });
+export const convertJob = (id: string, options: Options, octaveShift: number) =>
+  call<JobState>("POST", `api/jobs/${id}/convert`, { ...options, octave_shift: octaveShift });
+export const cancelJob = (id: string) => call<JobState>("POST", `api/jobs/${id}/cancel`);
+export const getResult = (id: string) => call<Result>("GET", `api/jobs/${id}/result`);
+export const ping = () => fetch("api/ping").catch(() => undefined);
+
+export function deleteJob(id: string) {
+  fetch(`api/jobs/${id}`, { method: "DELETE", keepalive: true }).catch(() => undefined);
+}
+
+export const imageUrl = (id: string, version: number) => `api/jobs/${id}/image.png?v=${version}`;
+export const midiUrl = (id: string, track: number | "all" = "all") => `api/jobs/${id}/midi?track=${track}`;
+export const clipUrl = (id: string, start: number, duration: number) => `api/jobs/${id}/clip?start=${start}&duration=${duration}`;
+export const frameUrl = (id: string, t: number) => `api/jobs/${id}/frame?t=${t}`;
+
+/** Download a file from the server and hand it to the browser as a save-as. */
+export async function downloadFile(url: string, filename: string): Promise<void> {
+  const r = await check(await fetch(url));
+  const blob = await r.blob();
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+}

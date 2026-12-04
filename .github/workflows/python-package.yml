@@ -28,3 +28,20 @@ jobs:
           ruff format --check .
       - name: Test
         run: python -m pytest -q
+
+  frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Build the browser page
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run build
+      - name: Check the committed build is up to date
+        run: |
+          git status --porcelain video2midi/ui
+          test -z "$(git status --porcelain video2midi/ui)" || (echo 'Run npm run build in frontend/ and commit video2midi/ui' && exit 1)

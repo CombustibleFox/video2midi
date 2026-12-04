@@ -26,9 +26,12 @@ def parse_time(text: str) -> float:
 def build_parser() -> argparse.ArgumentParser:
 	p = argparse.ArgumentParser(
 		prog='video2midi',
-		description='Convert falling-notes piano videos (Synthesia and similar) to MIDI. Run without arguments to open the window.',
+		description=(
+			'Convert falling-notes piano videos (Synthesia and similar) to MIDI. '
+			'Run without arguments to open it in your web browser.'
+		),
 	)
-	p.add_argument('inputs', nargs='*', help='video files or folders of videos (none: open the window)')
+	p.add_argument('inputs', nargs='*', help='video files or folders of videos (none: open the browser window)')
 	p.add_argument('-o', '--output', help='output .mid file (one input) or folder (default: next to each video)')
 	p.add_argument('--start', type=parse_time, default=0.0, help='start time, seconds or m:ss')
 	p.add_argument('--end', type=parse_time, help='end time, seconds or m:ss')
@@ -63,7 +66,10 @@ def build_parser() -> argparse.ArgumentParser:
 		'--bpm', type=float, default=120.0, help='tempo written to the file; note timing is unchanged (default 120)'
 	)
 	p.add_argument('--debug', metavar='DIR', help='write keyboard.png, notes.png and info.txt for each video into DIR')
-	p.add_argument('--gui', action='store_true', help='open the window, with any given videos already added')
+	p.add_argument('--gui', action='store_true', help='open the browser window, with any given videos already opened')
+	p.add_argument('--tk', action='store_true', help='open the classic desktop window instead of the browser one')
+	p.add_argument('--port', type=int, default=None, help='port for the browser window (default 8732)')
+	p.add_argument('--no-browser', action='store_true', help='start the browser window server without opening a browser')
 	p.add_argument('--version', action='version', version=f'%(prog)s {__version__}')
 	return p
 
@@ -89,10 +95,15 @@ def _progress(fraction: float) -> None:
 
 def main(argv: list[str] | None = None) -> int:
 	args = build_parser().parse_args(argv)
-	if args.gui or not args.inputs:
+	if args.tk:
 		from .gui import main as gui_main  # noqa: PLC0415 - tkinter only when needed
 
 		return gui_main(args.inputs)
+	if args.gui or not args.inputs:
+		from .server import DEFAULT_PORT  # noqa: PLC0415
+		from .server import main as server_main  # noqa: PLC0415
+
+		return server_main(args.inputs, port=args.port or DEFAULT_PORT, browser=not args.no_browser)
 	paths = _collect(args.inputs)
 	if not paths:
 		print('no videos found', file=sys.stderr)

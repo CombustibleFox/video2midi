@@ -4,7 +4,7 @@ Turn falling-notes piano videos (Synthesia and its many look-alikes) into MIDI f
 No setup and no clicking on keys: give it a video and it finds the keyboard, works out
 which key is which, watches every key light up, and writes one MIDI track per hand colour.
 
-Use it from a window or from the command line.
+Use it in your web browser or from the command line. Everything runs on your own computer.
 
 ## Quick start
 
@@ -14,13 +14,13 @@ Use it from a window or from the command line.
 3. Double-click **`video2midi.bat`** on Windows or **`video2midi.command`** on macOS. On
    Linux, run `./video2midi.command`.
 
-The first time, the launcher installs the two packages video2midi needs (NumPy and
-OpenCV), which takes a minute. After that it opens the window straight away. On Windows
-you can also drop video files onto `video2midi.bat` to open them in the window.
+The first time, the launcher installs the packages video2midi needs (NumPy, OpenCV and
+yt-dlp), which takes a minute. After that it opens video2midi in your web browser straight
+away. On Windows you can also drop video files onto `video2midi.bat` to open them.
 
-To get a video, any downloader works, for example
-[yt-dlp](https://github.com/yt-dlp/yt-dlp): `yt-dlp -f "bv*[height<=720]" URL`.
-720p is plenty.
+Paste a YouTube link, or drop in a video file. If YouTube refuses the download, save the
+video with any downloader, for example [yt-dlp](https://github.com/yt-dlp/yt-dlp):
+`yt-dlp -f "bv*[height<=720]" URL`. 720p is plenty.
 
 ## Install by hand
 
@@ -28,24 +28,39 @@ To get a video, any downloader works, for example
 pip install -r requirements.txt
 ```
 
-or `pip install .` for the `video2midi` and `video2midi-gui` commands. The window uses
-tkinter, which comes with Python. On some Linux distributions it is a separate package,
-such as `python3-tk`.
+or `pip install .[youtube]` for the `video2midi` and `video2midi-gui` commands
+(leave out `[youtube]` if you will not paste links). The browser page is part of the
+package, so Node.js is only needed to change it (see *Development*).
 
-## The window
+## The browser window
 
-Use the launcher, double-click `video2midi.pyw`, or run `python -m video2midi` with no
-arguments.
+Run the launcher, double-click `video2midi.pyw`, or run `python -m video2midi` with no
+arguments. video2midi starts a small server on `127.0.0.1` (this computer only) and opens
+it in your browser. Videos stay on your computer.
 
-1. **Add videos…** Each one is checked straight away. The *Keyboard* tab shows what was
-   found: every key's sample area is outlined and the Cs are labelled.
-2. If the keyboard was missed or found in the wrong place, **drag across the keyboard** in
-   the picture to show where it is. Tick *Whole frame* to see the entire video frame.
-3. Pick the options you need, then press **Convert**. Every video in the list is converted.
-   The *Notes* tab shows a piano roll of the result, and *Open folder* takes you to the
-   MIDI files.
+1. **Choose a video.** Drop a file on the page or paste a YouTube link, and choose how the
+   notes are split into tracks: *By colour* (one track per hand colour), *Split at a key*
+   (for videos where both hands share a colour) or *One track*.
+2. **Check detection.** The page shows a frame with every key's sample area outlined
+   (green on white keys, pink on black keys) and every C labelled. If the keyboard was
+   missed or found in the wrong place, **drag across the keyboard** in the picture to show
+   where it is. If the notes come out an octave off, use the *Octave* buttons.
+3. **Result.** A piano roll with playback (Space plays and pauses, ←/→ skip 2 seconds),
+   a button per track to hear it on its own, and downloads of the whole MIDI file or of a
+   single track. Files are named after the video. *Adjust and convert again* goes back
+   to step 2 with everything kept.
 
-The options are the same as on the command line, described below.
+*More options* holds sensitivity, shortest note, colour difference between hands, part
+of the video and the tempo written to the file (the same options as the command line).
+*Tools* saves a clip or a frame of the original video, handy for showing someone a spot
+that came out wrong. Pick a theme in the top-right corner: Midnight, Daylight, Sheet
+Music, Neon Keys, or the playful Road Trip, Seaside Adventure and Fox Den.
+
+When started from `video2midi.bat` or `video2midi.pyw`, video2midi stops by itself a few
+minutes after its page is closed. Otherwise press Ctrl+C or close its terminal. Starting
+it again while it is running reuses the running one.
+
+The classic desktop window (tkinter) is still there: `python -m video2midi --tk`.
 
 ## Command line
 
@@ -66,7 +81,9 @@ python -m video2midi VIDEO [VIDEO or FOLDER ...] [options]
 | `--keyboard-rows TOP BOTTOM` | Only look for the keyboard between these pixel rows. |
 | `--bpm BPM` | Tempo written to the file. Note timing is the same either way. Default 120. |
 | `--debug DIR` | Write `keyboard.png` (what was detected), `notes.png` (piano roll) and `info.txt`. |
-| `--gui` | Open the window with these videos already added. |
+| `--gui` | Open the browser window with these videos already opened. |
+| `--tk` | Open the classic desktop window instead. |
+| `--port N`, `--no-browser` | Port for the browser window (default 8732), and don't open a browser. |
 
 `python v2m.py ...` still works as a shortcut for `python -m video2midi ...`.
 
@@ -105,10 +122,10 @@ is an octave off, use `--octave-shift 1` or `--octave-shift -1`.
 
 ## When a video doesn't convert well
 
-Look at the *Keyboard* tab in the window, or run with `--debug out` and open
+Look at the *Check detection* step in the browser window, or run with `--debug out` and open
 `out/keyboard.png`. Every key's sample area is outlined and the Cs are labelled.
 
-- **Keyboard not found or found in the wrong place:** drag across it in the window, or
+- **Keyboard not found or found in the wrong place:** drag across it in the picture, or
   use `--keyboard-rows TOP BOTTOM`.
 - **Missed notes:** raise `--sensitivity` (e.g. 1.5).
 - **Ghost notes:** lower `--sensitivity` (e.g. 0.7) or raise `--min-duration`.
@@ -130,6 +147,23 @@ ruff check . && ruff format --check .
 
 The tests render synthetic videos with known notes, including full and cropped
 keyboards, two hands, glow bleed, particles, watermarks, intros and low-contrast
-colours, and check that every note comes back at the right time.
+colours, and check that every note comes back at the right time. `tests/test_server.py`
+drives the browser window's server through a whole conversion.
+
+The browser page is a React app in `frontend/`. Its built files are committed in
+`video2midi/ui/`, so people running video2midi don't need Node.js. After changing it:
+
+```
+cd frontend
+npm install
+npm run build    # writes video2midi/ui/; commit the result
+```
+
+For live reloading, run `python -m video2midi --no-browser` and `npm run dev` side by side
+and open http://localhost:5173.
+
+The server (`video2midi/server.py`) uses only the Python standard library. It answers
+only requests from its own page (it checks the `Host` and `Origin` headers), keeps its
+files in a temporary folder and removes them when it stops.
 
 Based on [svsdval/video2midi](https://github.com/svsdval/video2midi). GPL-3.0.

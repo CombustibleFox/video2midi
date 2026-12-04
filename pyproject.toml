@@ -12,16 +12,20 @@ requires-python = '>=3.9'
 dependencies = ['numpy>=1.22', 'opencv-python>=4.5']
 
 [project.optional-dependencies]
+youtube = ['yt-dlp>=2024.4.9']  # for pasting links in the browser window
 test = ['pytest']
 
 [project.scripts]
 video2midi = 'video2midi.cli:main'
 
 [project.gui-scripts]
-video2midi-gui = 'video2midi.gui:main'
+video2midi-gui = 'video2midi.server:gui_main'
 
 [tool.setuptools]
 packages = ['video2midi']
+
+[tool.setuptools.package-data]
+video2midi = ['ui/*.html', 'ui/assets/*']  # the browser window, built from frontend/
 
 [tool.setuptools.dynamic]
 version = { attr = 'video2midi.__version__' }

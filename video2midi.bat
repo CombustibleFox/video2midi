@@ -1,6 +1,6 @@
 @echo off
-rem Double-click to open video2midi. Drop video files on this file to open them in it.
-rem The first run installs what video2midi needs (numpy, opencv) if it is missing.
+rem Double-click to open video2midi in your web browser. Drop video files on this file to open them in it.
+rem The first run installs what video2midi needs (numpy, opencv, yt-dlp) if it is missing.
 setlocal
 cd /d "%~dp0"
 
@@ -10,10 +10,9 @@ py -3 -c "import sys; sys.exit(sys.version_info < (3, 9))" >nul 2>nul && (set "P
 if not defined PY python -c "import sys; sys.exit(sys.version_info < (3, 9))" >nul 2>nul && (set "PY=python" & set "PYW=pythonw")
 if not defined PY goto :nopython
 
-%PY% -c "import tkinter" >nul 2>nul || goto :notk
-%PY% -c "import numpy, cv2" >nul 2>nul && goto :run
+%PY% -c "import numpy, cv2, yt_dlp" >nul 2>nul && goto :run
 
-echo video2midi needs a couple of Python packages (numpy, opencv).
+echo video2midi needs a few Python packages (numpy, opencv, yt-dlp).
 echo Installing them now - this only happens once...
 echo.
 %PY% -m pip install -r requirements.txt || goto :pipfailed
@@ -27,13 +26,6 @@ exit /b 0
 echo video2midi needs Python 3.9 or newer.
 echo Get it from https://www.python.org/downloads/ and tick
 echo "Add python.exe to PATH" while installing, then run this again.
-echo.
-pause
-exit /b 1
-
-:notk
-echo This Python was installed without tkinter, which video2midi's window needs.
-echo Reinstall Python from https://www.python.org/downloads/ with "tcl/tk and IDLE" ticked.
 echo.
 pause
 exit /b 1
