@@ -177,7 +177,7 @@ export default function ResultView({ jobId, themeId, onAdjust, onReset }: Props)
               </select>
             </label>
           </div>
-          <PianoRoll notes={res.notes} duration={duration} time={time} zoom={zoom} colors={colors} muted={muted} onSeek={seek} tempo={res.tempo.map}
+          <PianoRoll notes={res.notes} duration={duration} time={time} zoom={zoom} colors={colors} muted={muted} onSeek={seek} tempo={res.tempo.map} bars={res.tempo.bars}
             redraw={themeId} jumpTo={Math.max(0, first - 1)} />
           <div className="roll-tools">
             <label className="inline">Zoom

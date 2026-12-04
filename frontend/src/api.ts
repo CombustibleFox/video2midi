@@ -91,6 +91,12 @@ export interface Track {
 }
 
 /** Tempo anchors: from `time` (seconds into the file) on, beat `beat` of the file, at `bpm`. */
+/** From this beat on, bars are `beats` long (4 = 4/4); the first bar line is on `beat`. */
+export interface BarStart {
+  beat: number;
+  beats: number;
+}
+
 export interface TempoPoint {
   time: number;
   beat: number;
@@ -105,7 +111,7 @@ export interface Result {
   tracks: Track[];
   notes: NoteOut[];
   keyboard: { low: number; high: number; low_name: string; high_name: string };
-  tempo: { bpm: number; offset: number; map: TempoPoint[] };
+  tempo: { bpm: number; offset: number; map: TempoPoint[]; bars?: BarStart[] };
   info: Record<string, number>;
   log: string[];
 }

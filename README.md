@@ -130,12 +130,18 @@ python -m video2midi VIDEO [VIDEO or FOLDER ...] [options]
    earlier note's chord is released, is joined up rather than starting another note.
 7. **Tempo.** The note onsets are matched against beat grids in 10-second windows, and
    the most likely tempo for each window is chained into sections with as few tempo
-   changes as the music allows (a Viterbi pass). Each section's tempo is fitted to its
-   onsets by least squares, and a change is placed on a beat, a whole number of beats
-   after the previous one, counting from the first note. Note times never depend on the
-   tempo unless a grid is chosen: it only decides where beats and bars fall, so the file
-   lines up with the music in notation software and DAWs. The file starts on the first
-   note's beat (the intro is dropped).
+   changes as the music allows (a Viterbi pass). Where the tempo changes, the old and
+   new sixteenth grids only meet now and then; the change goes on the meeting point
+   that best fits the notes around it, a whole number of beats after the previous
+   change and on a beat of the new tempo as its accents (bass notes, chords, held notes)
+   say. After a fermata or a stretch of free time the count is picked up again from the
+   accents. Then all the change points are fitted to the onsets together by least
+   squares, so beats sit in the middle of the notes played on them. Bar lines go where
+   the bass and chords come in: the file is in 4/4, with an odd bar (2/4, 3/4 or 5/4)
+   where the downbeat moves, and a pickup gets the rest of its bar before it. Note times
+   never depend on the tempo unless a grid is chosen: it only decides where beats and
+   bars fall, so the file lines up with the music in notation software and DAWs. The
+   file starts on the bar line of the first note (the intro is dropped).
 
 ## Pitch
 

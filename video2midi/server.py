@@ -384,6 +384,7 @@ def result_json(job: Job) -> dict:
 			'bpm': tm.bpm,
 			'offset': round(off, 4),
 			'map': tm.to_list(),
+			'bars': tm.bars_list(),
 		},
 		'info': result.info,
 		'log': [line.replace(job.dir + os.sep, '') for line in job.log],

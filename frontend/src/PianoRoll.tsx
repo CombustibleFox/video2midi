@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { NoteOut, TempoPoint } from "./api";
+import type { BarStart, NoteOut, TempoPoint } from "./api";
 import { isBlack, noteName } from "./notes";
 
 interface Props {
@@ -13,6 +13,15 @@ interface Props {
   redraw: string; // changes when the theme changes
   jumpTo?: number; // scroll here when the roll first appears
   tempo?: TempoPoint[]; // draws beat and bar lines
+  bars?: BarStart[]; // where the bars start (4/4 from beat 0 when missing)
+}
+
+/** Is beat `b` on a bar line? */
+function isBarLine(bars: BarStart[] | undefined, b: number): boolean {
+  let at = 0, n = 4;
+  for (const s of bars ?? []) if (s.beat <= b + 1e-6) { at = s.beat; n = s.beats; }
+  const k = (b - at) / n;
+  return Math.abs(k - Math.round(k)) < 1e-6;
 }
 
 /** Video times of the beats between t0 and t1 (with their beat numbers), from the tempo map. */
@@ -33,7 +42,7 @@ function beatsBetween(map: TempoPoint[], t0: number, t1: number): [number, numbe
 }
 
 /** Piano roll drawn only for the visible window, so long pieces stay sharp at any zoom. */
-export default function PianoRoll({ notes, duration, zoom, time, colors, muted, onSeek, redraw, jumpTo, tempo }: Props) {
+export default function PianoRoll({ notes, duration, zoom, time, colors, muted, onSeek, redraw, jumpTo, tempo, bars }: Props) {
   const scroller = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const [scroll, setScroll] = useState(0);
@@ -82,10 +91,10 @@ export default function PianoRoll({ notes, duration, zoom, time, colors, muted, 
     }
     const t0 = scroll / zoom, t1 = (scroll + viewW) / zoom;
     if (tempo?.length && zoom * 60 / Math.max(...tempo.map((p) => p.bpm)) >= 6) {
-      // beats, with every fourth (the bar, in the file's 4/4) stronger
+      // beats, with the bar lines stronger
       for (const [t, b] of beatsBetween(tempo, t0, t1)) {
         g.fillStyle = octave;
-        g.globalAlpha = b % 4 === 0 ? 0.9 : 0.35;
+        g.globalAlpha = isBarLine(bars, b) ? 0.9 : 0.35;
         g.fillRect(Math.round(t * zoom - scroll), 0, 1, height);
       }
       g.globalAlpha = 1;
@@ -103,7 +112,7 @@ export default function PianoRoll({ notes, duration, zoom, time, colors, muted, 
       }
     }
     g.globalAlpha = 1;
-  }, [notes, zoom, scroll, viewW, height, lo, hi, row, colors, muted, redraw, tempo]);
+  }, [notes, zoom, scroll, viewW, height, lo, hi, row, colors, muted, redraw, tempo, bars]);
 
   // keep the playhead in view while playing
   useEffect(() => {

@@ -61,7 +61,13 @@ def write_midi(
 		return int(round(tm.beat_at(seconds) * PPQ))
 
 	tracks = sorted({n.track for n in notes}) or [0]
-	conductor = [(0, 0, _meta(0x58, bytes([4, 2, 24, 8])))]
+	# time signatures: n/4 bars, from the bar line at or before the start of the file
+	conductor = []
+	for i, (beat, n) in enumerate(tm.bars):
+		nxt = tm.bars[i + 1][0] if i + 1 < len(tm.bars) else None
+		if nxt is not None and nxt <= 0:
+			continue
+		conductor.append((max(int(round(beat * PPQ)), 0), 0, _meta(0x58, bytes([int(n), 2, 24, 8]))))
 	for beat, bpm in zip(tm.B, tm.bpms):
 		conductor.append((int(round(beat * PPQ)), 1, _meta(0x51, struct.pack('>I', int(round(60_000_000 / bpm)))[1:])))
 	chunks = [_track(conductor)]

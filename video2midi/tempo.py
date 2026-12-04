@@ -16,6 +16,7 @@ if TYPE_CHECKING:
 	from .notes import Note
 
 GRIDS = {'1/4': 1.0, '1/8': 0.5, '1/16': 0.25, '1/32': 0.125}  # note value -> grid step in beats
+BAR = 4  # beats in a bar: the file is in 4/4, with an odd bar where the downbeat moves
 
 
 def _resultant(t: np.ndarray, period: float) -> tuple[float, float]:
@@ -34,6 +35,36 @@ def onset_times(notes: list[Note], merge: float = 0.03) -> np.ndarray:
 		if x - keep[-1] > merge:
 			keep.append(x)
 	return np.array(keep)
+
+
+def onset_accents(notes: list[Note], merge: float = 0.03) -> tuple[np.ndarray, np.ndarray]:
+	"""Onsets as `onset_times` gives them, with how much each one stands out. Chords, long notes and
+	above all bass notes mark the beats; the quick notes of a run fall between them, and in syncopated
+	music so do some long ones."""
+	ns = sorted(notes, key=lambda n: n.start)
+	if not ns:
+		return np.array([]), np.array([])
+	low = np.percentile([n.pitch for n in ns], 25)
+	t: list[float] = []
+	length: list[float] = []
+	bass: list[int] = []
+	for n in ns:
+		if not t or n.start - t[-1] > merge:
+			t.append(n.start)
+			length.append(0.0)
+			bass.append(0)
+		length[-1] += min(n.end - n.start, ACCENT_CAP)
+		bass[-1] += n.pitch <= low
+	return np.array(t), np.maximum(np.array(length), 1e-3) * (1 + np.array(bass))
+
+
+def _beat_phase(t: np.ndarray, w: np.ndarray, bpm: float) -> tuple[float, float]:
+	"""Where the beats fall, from the accented onsets: (clarity 0-1, phase in seconds)."""
+	if len(t) == 0:
+		return 0.0, 0.0
+	period = 60.0 / bpm
+	z = (w * np.exp(2j * np.pi * t / period)).sum() / w.sum()
+	return float(abs(z)), float(np.angle(z) / (2 * np.pi) * period)
 
 
 def _score(t: np.ndarray, bpm: float) -> float:
@@ -58,12 +89,25 @@ class TempoMap:
 	the last one it continues at `last_bpm`.
 	"""
 
-	def __init__(self, T, B, last_bpm: float) -> None:
+	def __init__(self, T, B, last_bpm: float, bars: list[tuple[float, int]] | None = None) -> None:
 		self.T = np.asarray(T, float)
 		self.B = np.asarray(B, float)
 		self.last_bpm = float(last_bpm)
 		dt, db = np.diff(self.T), np.diff(self.B)
 		self.bpms = [60.0 * b / d for b, d in zip(db, dt)] + [self.last_bpm]
+		# meter: (beat a bar starts on, beats per bar from there on); the first bar line is at its beat
+		self.bars = list(bars) if bars else [(float(self.B[0]), BAR)]
+
+	def bar_line(self, beat: float) -> float:
+		"""The bar line at or just before `beat`."""
+		at, n = self.bars[0]
+		for a, m in self.bars:
+			if a <= beat + 1e-9:
+				at, n = a, m
+		return at + np.floor((beat - at) / n + 1e-9) * n
+
+	def bars_list(self) -> list[dict]:
+		return [{'beat': float(b), 'beats': int(n)} for b, n in self.bars]
 
 	@classmethod
 	def constant(cls, bpm: float, t0: float = 0.0) -> TempoMap:
@@ -109,13 +153,16 @@ class TempoMap:
 		else:
 			T = np.concatenate([[0.0], self.T])
 			B = np.concatenate([[0.0], self.B - b0])
-		tm = TempoMap(T, B, self.last_bpm)
+		bars = [(a - b0, n) for a, n in self.bars]
+		first = max([i for i, (a, _) in enumerate(bars) if a <= 1e-9], default=0)
+		bars = bars[first:]
+		tm = TempoMap(T, B, self.last_bpm, bars)
 		# a new anchor in the middle of one steady tempo adds nothing
 		keep = [0] + [i for i in range(1, len(T)) if abs(tm.bpms[i] - tm.bpms[i - 1]) > 0.01]
-		return TempoMap(T[keep], B[keep], self.last_bpm) if len(keep) < len(T) else tm
+		return TempoMap(T[keep], B[keep], self.last_bpm, bars) if len(keep) < len(T) else tm
 
 	def shifted(self, dt: float) -> TempoMap:
-		return TempoMap(self.T + dt, self.B, self.last_bpm)
+		return TempoMap(self.T + dt, self.B, self.last_bpm, self.bars)
 
 
 CHANGE_COST = 0.8  # score a tempo change must earn before it is believed (a window scores 0-1.75)
@@ -124,6 +171,14 @@ OCTAVE_BONUS = 0.9  # a tempo and its double fit the onsets alike; prefer the sl
 MIN_SEGMENT = 6.0  # seconds
 WINDOW, HOP = 10.0, 2.0  # seconds
 ANCHOR_REACH = 2.5  # seconds either side of the rough change point
+ANCHOR_SPAN = 3.0  # seconds of onsets either side of a candidate change point that must fit its grids
+BEAT_SPAN = 8.0  # seconds of music after a change that say where its beats are
+ACCENT_CAP = 0.75
+RESYNC_GAP = 2.0  # seconds without a new note...
+RESYNC_BEATS = 2.5  # ...and at least this many beats: the count may have slipped
+RESYNC_CLARITY = 0.3  # how clearly the accents after the gap must say where the beats are
+RESYNC_MIN = 0.15  # beats; a smaller slip is left to the least-squares fit
+RESYNC_MIN = 0.15  # beats; smaller slips are left to the least-squares fit  # seconds; a note held longer stands out no more
 NORMALISE = True
 
 
@@ -155,6 +210,10 @@ def estimate_tempo_map(notes: list[Note], step: float = 0.25, lo: float = 55, hi
 	"""
 	t = onset_times(notes)
 	bpm0, phase0 = estimate_tempo(notes, lo, hi, step)
+	if len(t):
+		# count beats from the first note's grid point (most pieces start on a beat)
+		ss0 = 60.0 / bpm0 * step
+		phase0 += round((t[0] - phase0) / ss0) * ss0
 	if len(t) < 16 or t[-1] - t[0] < 2 * MIN_SEGMENT + WINDOW:
 		return TempoMap.constant(bpm0, phase0)
 
@@ -200,21 +259,42 @@ def estimate_tempo_map(notes: list[Note], step: float = 0.25, lo: float = 55, hi
 	for a, b in zip(keep, keep[1:]):
 		a[2] = b[0]
 	keep[-1][2] = t[-1] + 1e-6
+	tw, w = onset_accents(notes)
+	# Nothing tells how many beats a fermata or a stretch of slow, free chords lasted, so counting
+	# straight through one can leave all the music after it a sixteenth or an eighth off its beats.
+	# After such a gap the count starts again from the accents (see below).
+	resync = set()
+	long_gap = np.diff(t) > RESYNC_GAP
+	split: list[list[float]] = []
+	for st0, b, en in keep:
+		st = st0
+		gaps = np.flatnonzero(long_gap & (np.diff(t) > RESYNC_BEATS * 60.0 / b)) + 1
+		for g in gaps:
+			x = t[g]
+			if not (st < t[g - 1] and x < en) or any(x < t[h] < x + BEAT_SPAN for h in gaps):
+				continue  # another gap soon after: pick the beat up after that one
+			if ((t >= x) & (t < x + BEAT_SPAN)).sum() >= 8:
+				split.append([st, b, x])
+				st = x
+				resync.add(x)
+		split.append([st, b, en])
+	keep = split
 	if len(keep) == 1:
 		return TempoMap.constant(bpm0, phase0)
 
-	fits, beat_phase = [], []
+	fits = []
 	for st, b, en in keep:
 		seg_t = t[(t >= st) & (t < en)]
 		if len(seg_t) >= 6:
 			fits.append(_refine(seg_t, b, step))
 		else:
 			fits.append((b, _resultant(seg_t, 60.0 / b * step)[1] if len(seg_t) else 0.0))
-		# where this section's beats fall, and how clearly (runs of even notes do not say)
-		beat_phase.append(_resultant(seg_t, 60.0 / fits[-1][0]) if len(seg_t) else (0.0, 0.0))
-	# Anchors: where one tempo hands over to the next. The window only roughly says where, so look a
-	# couple of seconds either way for a point that is a whole number of the old tempo's beats after
-	# the previous anchor and falls on a beat of the new tempo.
+	# Anchors: where one tempo hands over to the next. The windows only roughly say where. Before the
+	# change the onsets sit on the old tempo's grid and after it on the new one's, and the two grids
+	# only meet now and then; pick the meeting point that fits the onsets around it best, preferring
+	# one a whole number of beats on from the previous change and on a beat of the new tempo. Counting
+	# the beats through a change from the wrong meeting point puts every later note a sixteenth or so
+	# past its beat.
 	T, B = [], []
 	for i, ((st, _, _), (b, ph)) in enumerate(zip(keep, fits)):
 		ss = 60.0 / b * step
@@ -224,7 +304,33 @@ def estimate_tempo_map(notes: list[Note], step: float = 0.25, lo: float = 55, hi
 			T.append(ph + round((t[0] - ph) / ss) * ss)
 			B.append(0.0)
 			continue
-		strength, bph = beat_phase[i]
+		pb, pph = fits[i - 1]
+		pss = 60.0 / pb * step
+		if st in resync:
+			# start counting again on the first note after the gap, on the beat its accents say
+			at = ph + round((st - ph) / ss) * ss
+			elapsed = (at - T[-1]) * pb / 60.0
+			after = (tw >= at - 0.25 * ss) & (tw < at + BEAT_SPAN)
+			strength, bph = _beat_phase(tw[after] - at, w[after], b)
+			count = B[-1] + elapsed  # the beat counting straight on puts `at` on
+			beat = round(count / step) * step
+			if strength >= RESYNC_CLARITY:
+				frac = (-bph * b / 60.0) % 1.0  # where `at` falls in its beat, by the accents
+				cand = np.floor(count) + frac + np.array([-1.0, 0.0, 1.0])
+				want = round(float(cand[np.argmin(np.abs(cand - count))]) / step) * step
+				if abs(want - count) >= RESYNC_MIN:
+					beat = want
+			if at > T[-1] and beat > B[-1] and abs(beat - count) >= RESYNC_MIN:
+				# the gap gets a tempo of its own: the music before it keeps its beats
+				last = t[t < st][-1]
+				end = pph + round((last - pph) / pss) * pss
+				end_beat = B[-1] + round((end - T[-1]) * pb / 60.0 / step) * step
+				if T[-1] < end < at and B[-1] < end_beat < beat:
+					T.append(end)
+					B.append(end_beat)
+				T.append(at)
+				B.append(beat)
+			continue
 		k0 = round((st - ph) / ss)
 		reach = int(np.ceil(ANCHOR_REACH / ss))
 		best = None
@@ -232,9 +338,17 @@ def estimate_tempo_map(notes: list[Note], step: float = 0.25, lo: float = 55, hi
 			at = ph + k * ss
 			if at <= T[-1]:
 				continue
-			elapsed = (at - T[-1]) * fits[i - 1][0] / 60.0
-			off_beat = abs(((at - bph) * b / 60.0 + 0.5) % 1.0 - 0.5)
-			cost = abs(elapsed - round(elapsed)) + strength * off_beat + 0.02 * abs(at - st)
+			near = (t > at - ANCHOR_SPAN) & (t < at + ANCHOR_SPAN)
+			x = t[near]
+			before = x < at - 0.25 * min(ss, pss)
+			miss = np.where(before, _miss(x, pph, pss), _miss(x, ph, ss))
+			fit = float(np.minimum(miss, 0.25).mean()) * 4 if len(x) else 0.0
+			elapsed = (at - T[-1]) * pb / 60.0
+			# is the change on a beat of the new tempo, going by the accents just after it?
+			after = (tw >= at - 0.25 * ss) & (tw < at + BEAT_SPAN)
+			strength, bph = _beat_phase(tw[after] - at, w[after], b)
+			off_beat = abs(bph * b / 60.0)
+			cost = 2 * fit + abs(elapsed - round(elapsed)) + strength * off_beat + 0.02 * abs(at - st)
 			if best is None or cost < best[0]:
 				best = (cost, at, elapsed)
 		if best is None:
@@ -248,7 +362,130 @@ def estimate_tempo_map(notes: list[Note], step: float = 0.25, lo: float = 55, hi
 	for a, b in zip(T[1:], B[1:]):
 		if a > clean[-1][0] + 1e-6 and b > clean[-1][1]:
 			clean.append((a, b))
-	return TempoMap([a for a, _ in clean], [b for _, b in clean], fits[-1][0])
+	tm = TempoMap([a for a, _ in clean], [b for _, b in clean], fits[-1][0])
+	return _fit_anchors(t, tm, step)
+
+
+def _miss(x: np.ndarray, phase: float, ss: float) -> np.ndarray:
+	"""How far onsets `x` are from a grid of step `ss` seconds, in steps (0-0.5)."""
+	q = (x - phase) / ss
+	return np.abs(q - np.round(q))
+
+
+def _fit_anchors(t: np.ndarray, tm: TempoMap, step: float, rounds: int = 3) -> TempoMap:
+	"""Least-squares fit of the anchor times (and the last tempo) to the onsets, keeping the beat
+	numbers. Each section's tempo comes out of its own onsets with the grid running on continuously
+	through the changes, so the beats sit in the middle of the notes played on them instead of drifting
+	ahead or behind over a section."""
+	n = len(tm.T)
+	if n < 2:
+		return tm
+	for _ in range(rounds):
+		beats = np.array([tm.beat_at(x) for x in t]) / step
+		k = np.round(beats)
+		good = np.abs(beats - k) < 0.3
+		target = k[good] * step
+		x = t[good]
+		if len(x) < 2 * (n + 1):
+			return tm
+		# time_at(beat) is linear in the anchor times and the last tempo's seconds per beat
+		A = np.zeros((len(x), n + 1))
+		j = np.clip(np.searchsorted(tm.B, target, side='right') - 1, 0, n - 1)
+		last = j == n - 1
+		inner = ~last
+		ji = j[inner]
+		f = (target[inner] - tm.B[ji]) / (tm.B[ji + 1] - tm.B[ji])
+		rows = np.flatnonzero(inner)
+		A[rows, ji] = 1 - f
+		A[rows, ji + 1] = f
+		rows = np.flatnonzero(last)
+		A[rows, n - 1] = 1.0
+		A[rows, n] = target[last] - tm.B[n - 1]
+		sol, *_ = np.linalg.lstsq(A, x, rcond=None)
+		T, spb = sol[:n], sol[n]
+		if np.any(np.diff(T) <= 0) or not 0.25 < spb < 1.5:
+			return tm
+		new = TempoMap(T, tm.B, 60.0 / spb)
+		if max(abs(a - b) for a, b in zip(new.bpms, tm.bpms)) > 5:
+			return tm  # a section with too few onsets to say; keep what the windows found
+		tm = new
+	return tm
+
+
+BAR_BLOCK = 16  # beats of music weighed together when looking for the downbeat
+BAR_CHANGE_COST = 0.8  # evidence (a block scores 0-1 per beat) needed to move the downbeat
+SECTION_BONUS = 0.3  # for a bar line where the tempo changes
+BAR_NOISE = 0.4  # a beat must stand out this much in a block to count as a downbeat there
+PICKUP_DOUBT = 0.75  # evidence needed before the first note is taken for a pickup
+
+
+def find_bars(notes: list[Note], tm: TempoMap) -> list[tuple[float, int]]:
+	"""Where the bars start: on the beat where the bass and the chords come in.
+
+	The first bar line goes on the beat that has the most weight early in the piece (the first note,
+	unless the music says it is a pickup). Further on the downbeat can move, after a bar of another
+	length or a stretch of free time the tempo could not follow; then one odd bar (2/4, 3/4 or 5/4)
+	brings the bar lines back onto it.
+	"""
+	if len(notes) < 8:
+		return [(0.0, BAR)]
+	t, w = onset_accents(notes)
+	beats = np.array([tm.beat_at(x) for x in t])
+	k = np.round(beats).astype(int)
+	on = np.abs(beats - k) < 0.12
+	if not on.any():
+		return [(0.0, BAR)]
+	k, w = k[on], w[on]
+	first = int(k.min())
+	blocks = (int(k.max()) - first) // BAR_BLOCK + 1
+	S = np.zeros((blocks, BAR))
+	row = (k - first) // BAR_BLOCK
+	np.add.at(S, (row, k % BAR), w)
+	top = S.max(axis=1, keepdims=True)
+	# how much more each beat carries than the average one; a block with only a few notes on beats
+	# (slow chords, say) says little
+	# (the beat half a bar on counts too: the bass on beats 1 and 3 says where the bars are, though
+	# not which of the two starts them)
+	C = (S - S.mean(axis=1, keepdims=True)) / np.maximum(top, 1e-9)
+	S = np.maximum(C + 0.5 * np.roll(C, -BAR // 2, axis=1) - BAR_NOISE, 0.0)
+	S *= np.minimum(np.bincount(row, minlength=blocks) / 8, 1)[:, None]
+	for b in tm.B[1:]:  # a new tempo most often starts a new section, on a bar line
+		if abs(b - round(b)) < 1e-6 and 0 <= (round(b) - first) // BAR_BLOCK < blocks:
+			S[(round(b) - first) // BAR_BLOCK, round(b) % BAR] += SECTION_BONUS
+	# Viterbi over the blocks; the state is which beat (mod BAR) the bars start on
+	acc = S[0].copy()
+	acc[first % BAR] += PICKUP_DOUBT  # most pieces start on a downbeat
+	back = np.zeros((blocks, BAR), int)
+	trans = BAR_CHANGE_COST * (1 - np.eye(BAR))
+	for j in range(1, blocks):
+		tot = acc[:, None] - trans
+		back[j] = tot.argmax(axis=0)
+		acc = tot.max(axis=0) + S[j]
+	path = np.zeros(blocks, int)
+	path[-1] = int(acc.argmax())
+	for j in range(blocks - 1, 0, -1):
+		path[j - 1] = back[j, path[j]]
+
+	start = first - ((first - path[0]) % BAR)
+	bars: list[tuple[float, int]] = [(float(start), BAR)]
+	for j in range(1, blocks):
+		p, q = path[j - 1], path[j]
+		if p == q:
+			continue
+		# move the downbeat where the tempo changes, if it does near here (sections start on a bar)
+		at = first + j * BAR_BLOCK
+		near = [b for b in tm.B if abs(b - at) <= BAR_BLOCK]
+		if near:
+			at = int(np.ceil(min(near, key=lambda b: abs(b - at)) - 1e-9))
+		d = at + (q - at) % BAR  # the first new bar line
+		n = (d - p - 1) % BAR + 1  # beats since the last old one: 1-3
+		e = d - n
+		if n == 1:
+			e, n = e - BAR, BAR + 1
+		if e <= bars[-1][0]:
+			continue
+		bars += [(float(e), n), (float(d), BAR)]
+	return bars
 
 
 def _fix_overlaps(notes: list[Note]) -> list[Note]:
@@ -302,22 +539,30 @@ def timing(
 	if not notes:
 		return [], TempoMap.constant(bpm or 120.0), 0.0
 	step = GRIDS.get(grid, GRIDS['1/16'])
-	if bpm:
-		t = onset_times(notes)
-		tm = TempoMap.constant(bpm, _resultant(t, 60.0 / bpm * step)[1] if len(t) else 0.0)
-	elif tempo_changes:
-		tm = estimate_tempo_map(notes, step)
+	t = onset_times(notes)
+	if bpm or not tempo_changes:
+		if bpm:
+			phase = _resultant(t, 60.0 / bpm * step)[1]
+		else:
+			bpm, phase = estimate_tempo(notes, step=step)
+		ss = 60.0 / bpm * step
+		tm = TempoMap.constant(bpm, phase + round((t[0] - phase) / ss) * ss)  # beat 0 at the first note
 	else:
-		tm = TempoMap.constant(*estimate_tempo(notes, step=step))
+		tm = estimate_tempo_map(notes, step)
 	if grid != 'off':
 		notes = quantize(notes, tm, grid)
-	# The file starts on a grid point, so its beats are the music's beats.
+	tm.bars = find_bars(notes, tm)
+	# The file starts on a bar line, so its bars are the music's bars.
+	EARLY = 0.05  # seconds a first note may be ahead of its bar line and start with the file
 	if trim:
-		# the first note's grid point; if the note is a little early for it, the note itself
+		# the bar line at or before the first note (one a hair early for it starts with the file)
 		first = min(n.start for n in notes)
-		offset = min(tm.time_at(round(tm.beat_at(first) / step) * step), first)
+		bar = tm.bar_line(round(tm.beat_at(first) / step) * step)
+		if first < tm.time_at(bar) - EARLY:
+			bar = tm.bar_line(bar - 1e-6)  # well ahead of the beat: keep it whole, start a bar before
+		offset = tm.time_at(bar)
 	else:
-		# the grid point at or just before the start of the video (a negative offset)
-		offset = min(tm.time_at(np.floor(tm.beat_at(0.0) / step + 1e-9) * step), 0.0)
+		# the bar line at or just before the start of the video (a negative offset)
+		offset = min(tm.time_at(tm.bar_line(tm.beat_at(0.0))), 0.0)
 	notes = [replace(n, start=max(0.0, n.start - offset), end=max(0.0, n.end - offset)) for n in notes]
 	return notes, tm.shifted(-offset).from_zero(), offset

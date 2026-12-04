@@ -127,7 +127,7 @@ def test_upload_check_convert_download(server, tmp_path) -> None:
 	assert len(res2['tracks']) == 1
 	assert min(n['pitch'] for n in res2['notes']) == min(n['pitch'] for n in res['notes']) + 12
 	assert len(res2['tempo']['map']) == 1 and res2['tempo']['map'][0]['bpm'] == 100
-	assert -60 / 100 / 4 < res2['tempo']['offset'] <= 0
+	assert -4 * 60 / 100 < res2['tempo']['offset'] <= 0  # the bar line before the video starts
 	sixteenth = 60 / 100 / 4
 	in_file = [n['start'] for n in res2['notes']]
 	assert all(abs(t / sixteenth - round(t / sixteenth)) < 1e-3 for t in in_file)
