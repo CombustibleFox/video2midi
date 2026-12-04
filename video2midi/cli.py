@@ -42,6 +42,9 @@ def build_parser() -> argparse.ArgumentParser:
 	p.add_argument('--min-duration', type=float, default=0.03, help='drop notes shorter than this many seconds (default 0.03)')
 	p.add_argument('--single-track', action='store_true', help='put every note on one track, ignoring colours')
 	p.add_argument(
+		'--no-bars', action='store_true', help='time notes by the key lights alone, not by the bars falling onto the keys'
+	)
+	p.add_argument(
 		'--split-at',
 		type=parse_note,
 		metavar='NOTE',
@@ -151,6 +154,7 @@ def main(argv: list[str] | None = None) -> int:
 				hue_tolerance=args.hue_tolerance,
 				split_at=args.split_at,
 				single_track=args.single_track,
+				follow_bars=not args.no_bars,
 			),
 		)
 		began = time.time()

@@ -36,6 +36,12 @@ class Scene:
 	# Synthesia-style: a key struck again right as its previous note ends stays dark for this many
 	# frames at the start of the new note
 	restrike_dark: int = 0
+	bar_outline: bool = False  # falling bars drawn with a darker border, as Synthesia does
+	sparks: bool = False  # bright sparks and a flare around the key line where keys are held
+	linger: int = 0  # frames a released key keeps glowing (fading out)
+	speed: float = 0.3  # how fast the bars fall, in screen heights per second
+	falling: bool = True  # draw the falling bars at all
+	labels: bool = False  # note names printed near the bottom of every bar
 	notes: list[tuple[int, float, float, int]] = field(default_factory=list)  # pitch, start, end, track
 
 
@@ -89,19 +95,39 @@ def render(scene: Scene, path: str) -> None:
 			)
 		}
 		# Falling notes above the keyboard.
-		speed = h * 0.3
-		for p, s, e, tr in scene.notes:
+		speed = h * scene.speed
+		for p, s, e, tr in scene.notes if scene.falling else []:
 			x0, x1, _ = keys[p]
 			y1 = top - (s - t) * speed
 			y0 = top - (e - t) * speed
 			if y1 > 0 and y0 < top:
-				cv2.rectangle(
-					img, (int(x0) + 2, max(int(y0), 0)), (int(x1) - 2, min(int(y1), top - 1)), scene.hand_colors[tr], -1
-				)
+				a, b = (int(x0) + 2, int(round(y0))), (int(x1) - 2, int(round(y1)) - 1)
+				cv2.rectangle(img, a, b, scene.hand_colors[tr], -1)
+				if scene.bar_outline:
+					cv2.rectangle(img, a, b, tuple(c // 3 for c in scene.hand_colors[tr]), 1)
+				if scene.labels and b[1] - a[1] > 16:
+					dark = tuple(c // 2 for c in scene.hand_colors[tr])
+					cv2.putText(img, 'F', (int(x0) + 3, b[1] - 3), cv2.FONT_HERSHEY_PLAIN, 0.8, dark, 1)
+		img[top:] = scene.background
+		fading = {}  # pitch -> (track, how much of the colour is left)
+		if scene.linger:
+			for p, _, e, tr in scene.notes:
+				left = 1 - (t - e) * scene.fps / (scene.linger + 1)
+				if p not in active and t >= e and left > 0:
+					fading[p] = (tr, left)
+
+		def lit(p: int, base: tuple, active: dict = active, fading: dict = fading) -> tuple:
+			if p in active:
+				return scene.hand_colors[active[p]]
+			if p in fading:
+				tr, left = fading[p]
+				return tuple(int(c * left + b * (1 - left)) for c, b in zip(scene.hand_colors[tr], base))
+			return base
+
 		for p, (x0, x1, black) in keys.items():
 			if black:
 				continue
-			color = scene.hand_colors[active[p]] if p in active else scene.white
+			color = lit(p, scene.white)
 			cv2.rectangle(img, (int(x0), top), (int(x1), bottom), color, -1)
 			if scene.separators:
 				cv2.line(img, (int(x0), top), (int(x0), bottom), (150, 150, 150), 1)
@@ -109,8 +135,8 @@ def render(scene: Scene, path: str) -> None:
 			if not black:
 				continue
 			color = scene.black
-			if p in active:
-				color = tuple(int(c * scene.black_shade) for c in scene.hand_colors[active[p]])
+			if p in active or p in fading:
+				color = tuple(int(c * scene.black_shade) for c in lit(p, scene.black))
 			cv2.rectangle(img, (int(x0), top), (int(x1), black_bottom), color, -1)
 			if scene.glow:
 				for n in (p - 1, p + 1):
@@ -121,6 +147,16 @@ def render(scene: Scene, path: str) -> None:
 						roi[:] = (roi * 0.6 + glow * 0.4).astype(np.uint8)
 		if scene.glow:
 			cv2.line(img, (0, top - 2), (w, top - 2), (150, 230, 120), 3)
+		if scene.sparks:
+			for p in active:
+				x0, x1, _ = keys[p]
+				cx = (x0 + x1) / 2
+				flare = img[max(top - 14, 0) : top + 6, max(int(x0) - 6, 0) : int(x1) + 6].astype(float)
+				img[max(top - 14, 0) : top + 6, max(int(x0) - 6, 0) : int(x1) + 6] = (flare * 0.4 + 255 * 0.6).astype(np.uint8)
+				for _ in range(6):
+					x = int(cx + rng.normal(0, 8))
+					y = int(top - abs(rng.normal(0, 25)))
+					cv2.circle(img, (x, y), int(rng.integers(1, 4)), (180, 240, 255), -1)
 		if scene.particles:
 			for _ in range(60):
 				x, y = int(rng.integers(0, w)), int(rng.integers(int(top * 0.5), top))

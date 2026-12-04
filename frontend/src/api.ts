@@ -16,6 +16,7 @@ export interface Options {
   tempo_changes: boolean; // follow tempo changes when finding the tempo
   grid: Grid; // snap notes to this note value; "off" keeps the times they were played at
   trim: boolean; // start the file at the first note
+  follow_bars: boolean; // time notes by the bars falling onto the keys
 }
 
 export const DEFAULT_OPTIONS: Options = {
@@ -30,6 +31,7 @@ export const DEFAULT_OPTIONS: Options = {
   tempo_changes: true,
   grid: "off",
   trim: true,
+  follow_bars: true,
 };
 
 export type Status = "queued" | "downloading" | "finding" | "ready" | "reading" | "detecting" | "done" | "error";
@@ -112,7 +114,7 @@ export interface Result {
   notes: NoteOut[];
   keyboard: { low: number; high: number; low_name: string; high_name: string };
   tempo: { bpm: number; offset: number; map: TempoPoint[]; bars?: BarStart[] };
-  info: Record<string, number>;
+  info: Record<string, number | string>;
   log: string[];
 }
 

@@ -18,6 +18,7 @@ import numpy as np
 if TYPE_CHECKING:
 	from collections.abc import Callable
 
+	from .bars import BarBand
 	from .keyboard import Keyboard
 	from .video import Video
 
@@ -42,6 +43,7 @@ class Settings:
 	hue_tolerance: float = 30.0  # degrees; lit colours closer than this are one track
 	split_at: int | None = None  # put notes below this pitch on their own track
 	single_track: bool = False
+	follow_bars: bool = True  # time notes by the bars falling onto the keys, where the video has them
 
 
 def extract(
@@ -50,13 +52,17 @@ def extract(
 	start: float = 0.0,
 	end: float | None = None,
 	progress: Callable[[float], None] | None = None,
+	band: BarBand | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
-	"""Decode the video and return (times, BGR colour of each key per frame)."""
+	"""Decode the video and return (times, BGR colour of each key per frame). `band`, if given,
+	also samples the falling bars above the keys."""
 	times, colors = [], []
 	total = ((end if end is not None else video.duration) - start) or 1
 	for i, (t, frame) in enumerate(video.frames(start, end)):
 		times.append(t)
 		colors.append(kb.colors(frame))
+		if band is not None:
+			band.add(frame)
 		if progress and i % 50 == 0:
 			progress(min((t - start) / total, 1.0))
 	if progress:

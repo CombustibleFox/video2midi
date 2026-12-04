@@ -316,6 +316,7 @@ def parse_options(d: dict, job: Job) -> Options:
 			hue_tolerance=hue_tolerance,
 			split_at=split,
 			single_track=hands == 'one',
+			follow_bars=bool(d.get('follow_bars', True)),
 		),
 	)
 

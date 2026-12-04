@@ -43,9 +43,13 @@ export default function SettingsPanel({ value, onChange }: Props) {
           onChange={(e) => set({ tempo_changes: e.target.checked })} />
         Follow tempo changes
       </label>
-      <label className="check" title="Start the file at the first note, on a beat, rather than at the start of the video (which may have an intro).">
+      <label className="check" title="Start the file on the bar line of the first note rather than at the start of the video (which may have an intro).">
         <input type="checkbox" checked={value.trim} onChange={(e) => set({ trim: e.target.checked })} />
         Start the file at the first note
+      </label>
+      <label className="check" title="Time notes by the bars falling onto the keys as well as by the key lights: exact note lengths through sparks and glow, and quick repeats of one key told apart. Turn it off for videos where something else moves above the keys.">
+        <input type="checkbox" checked={value.follow_bars} onChange={(e) => set({ follow_bars: e.target.checked })} />
+        Follow the falling bars
       </label>
     </div>
   );

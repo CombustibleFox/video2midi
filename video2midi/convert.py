@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 import cv2
 import numpy as np
 
+from .bars import BarBand, follow_bars
 from .debug import draw_keyboard, draw_piano_roll
 from .keyboard import Keyboard, KeyboardNotFoundError, find_keyboard
 from .midi import write_midi
@@ -128,10 +129,16 @@ def convert(
 		if options.debug_dir:
 			os.makedirs(options.debug_dir, exist_ok=True)
 			cv2.imwrite(os.path.join(options.debug_dir, 'keyboard.png'), draw_keyboard(image, kb))
-		times, colors = extract(video, kb, options.start, options.end, progress)
+		band = None
+		if options.settings.follow_bars:
+			span = (options.end if options.end is not None else video.duration) - options.start
+			band = BarBand(kb, int(span * video.fps))
+		times, colors = extract(video, kb, options.start, options.end, progress, band)
 
 	info: dict = {}
 	notes = detect(times, colors, kb, options.settings, info)
+	if band is not None:
+		notes = follow_bars(notes, band, times, kb, info)
 	notes, tempo, offset = timing(notes, options.bpm, options.tempo_changes, options.grid, options.trim)
 	names = track_names(notes)
 	write_midi(output, notes, tempo, track_names=names)
@@ -146,6 +153,8 @@ def convert(
 		+ (f'; the file starts at {offset:.2f} s of the video' if offset >= 0.005 else '')
 		+ (f'; the file starts {-offset:.2f} s before the video, on a beat' if offset <= -0.005 else ''),
 	)
+	if 'bars' in info:
+		log(f'falling bars: {info["bars"]}')
 	if info.get('skipped_frames'):
 		log(f'skipped {info["skipped_frames"]} frames where the whole keyboard changed (cuts, fades)')
 	if options.debug_dir and notes:

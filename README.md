@@ -58,8 +58,8 @@ it in your browser. Videos stay on your computer.
 
 *More options* holds sensitivity, shortest note, colour difference between hands, part
 of the video, a fixed tempo instead of the one found in the music, whether to follow tempo
-changes, and whether the file starts at the first note (the same options as the command
-line).
+changes, whether the file starts at the first note, and whether to follow the falling
+bars (the same options as the command line).
 *Tools* saves a clip or a frame of the original video, handy for showing someone a spot
 that came out wrong. Pick a theme in the top-right corner: Midnight, Daylight, Sheet
 Music, Neon Keys, or the playful Road Trip, Seaside Adventure, Fox Den and Fennec Dunes.
@@ -82,6 +82,7 @@ python -m video2midi VIDEO [VIDEO or FOLDER ...] [options]
 | `--start T`, `--end T` | Only convert part of the video (`95`, `1:35`, `0:01:35`). |
 | `--split-at NOTE` | For one-colour videos: notes below `NOTE` (e.g. `C4`) go to a left-hand track. |
 | `--single-track` | Ignore colours and put everything on one track. |
+| `--no-bars` | Time notes by the key lights alone, not by the bars falling onto the keys. |
 | `--sensitivity X` | Above 1 catches fainter key lighting, below 1 is stricter. Default 1. |
 | `--min-duration S` | Drop notes shorter than `S` seconds. Default 0.03. |
 | `--hue-tolerance DEG` | How different two colours must be to count as separate hands. Default 30. |
@@ -128,7 +129,19 @@ python -m video2midi VIDEO [VIDEO or FOLDER ...] [options]
    still sounds (overlapping notes, common in recorded performances), many renderers also
    darken it for a moment when the earlier note ends; that gap, which comes just as the
    earlier note's chord is released, is joined up rather than starting another note.
-7. **Tempo.** The note onsets are matched against beat grids in 10-second windows, and
+7. **Falling bars.** A band of pixel rows just above the keys, clear of the sparks at
+   the key line, is sampled under every key in every frame. The speed the bars fall at is
+   measured from one frame to the next, and the moment a bar reaches the keys is lined up
+   with the key lights. Every sample is then a look at its key a known fraction of a frame
+   later, and the votes of all the frames and rows that saw the same moment are pooled
+   into a timeline with a quarter of a frame's resolution. Sparks, flares and glow do not
+   fall with the bars, so they are outvoted. From the bars, notes get exact starts and
+   ends (a key that glows on after release no longer stretches its note). Quick repeats
+   of one key (1/32, 1/64), which the key lights blur together, are split at the seams
+   between bars. Notes the key lights missed are added. Note names printed on the bars
+   are learnt and ignored, and so is the edge of a neighbouring key's bar. A video with
+   no bars, or bars that disagree with the key lights, is read from the key lights alone.
+8. **Tempo.** The note onsets are matched against beat grids in 10-second windows, and
    the most likely tempo for each window is chained into sections with as few tempo
    changes as the music allows (a Viterbi pass). Where the tempo changes, the old and
    new sixteenth grids only meet now and then; the change goes on the meeting point
@@ -165,7 +178,8 @@ Look at the *Check detection* step in the browser window, or run with `--debug o
 
 Known limits: the keyboard must be a flat, straight-on rendering (not camera footage
 of a real piano), it must stay in one place for the whole video, and a note re-struck
-with no visible gap between the two presses is read as one long note.
+with no visible gap between the two presses (neither a dark key nor a seam between its
+falling bars) is read as one long note.
 
 ## Development
 
