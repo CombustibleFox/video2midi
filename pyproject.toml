@@ -1,29 +1,59 @@
-[project]
-requires-python = '>=3.9'
-[tool.ruff]
-# Target non-EOL releases at minimum, or later if needed
-# https://devguide.python.org/versions/
-target-version = 'py39'
-# Ideally do soft 80, and hard break at 127 as that's the GitHub editor length
-line-length = 127
+[build-system]
+requires = ['setuptools>=61']
+build-backend = 'setuptools.build_meta'
 
-[tool.ruff.lint.flake8-quotes]
-# Note that CI runs some flake8 tests itself
-inline-quotes = 'single'
-multiline-quotes = 'single'
+[project]
+name = 'video2midi'
+dynamic = ['version']
+description = 'Convert falling-notes piano videos (Synthesia and similar) to MIDI'
+readme = 'README.md'
+license = { file = 'LICENSE' }
+requires-python = '>=3.9'
+dependencies = ['numpy>=1.22', 'opencv-python>=4.5']
+
+[project.optional-dependencies]
+test = ['pytest']
+
+[project.scripts]
+video2midi = 'video2midi.cli:main'
+
+[project.gui-scripts]
+video2midi-gui = 'video2midi.gui:main'
+
+[tool.setuptools]
+packages = ['video2midi']
+
+[tool.setuptools.dynamic]
+version = { attr = 'video2midi.__version__' }
+
+[tool.pytest.ini_options]
+testpaths = ['tests']
+
+[tool.ruff]
+target-version = 'py39'
+line-length = 127
 
 [tool.ruff.format]
 quote-style = 'single'
 indent-style = 'tab'
 
 [tool.ruff.lint]
-select = ['ALL']
+select = ['E', 'F', 'W', 'B', 'I', 'UP', 'SIM', 'RUF', 'PL', 'NPY', 'C4', 'Q']
 ignore = [
-	'W191',   # We use tabs for indents, disabling this atrocious PEP 8 recommendation
-	'D206',   # ^
-	'D401',   # non-imperative-mood - Wants docstrings in imperative language but it's really not foolproof, disable
-	'ERA001', # Test for commented out code, but it has way too many false positives, so disable
-	'FBT001', # boolean-type-hint-positional-argument     - Allow positional booleans in functions, it's not really that much of an issue
-	'FBT002', # boolean-default-value-positional-argument - ^
-	'FBT003', # boolean-positional-value-in-call          - ^
+	'W191',    # tabs for indentation
+	'PLR0912', # detection functions are long by nature
+	'PLR0913',
+	'PLR0915',
+	'PLR0917',
+	'E501',    # ruff format owns line length
+	'PLR2004',
+	'RUF001',
+	'RUF002',
+	'RUF003',
+	'RUF046',  # int(round(x)) is deliberate: x is often a numpy float
 ]
+
+[tool.ruff.lint.flake8-quotes]
+inline-quotes = 'single'
+multiline-quotes = 'double'
+docstring-quotes = 'double'  # what ruff format writes

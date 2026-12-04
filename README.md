@@ -1,206 +1,124 @@
 # video2midi
-youtube synthesia video to midi, just for fun )
 
-Воссоздание midi с видео роликов synthesia и ей подобным..
-![Alt text](docs/mainwindow.png?raw=true "main window")
+Turn falling-notes piano videos (Synthesia and its many look-alikes) into MIDI files.
+No setup and no clicking on keys: give it a video and it finds the keyboard, works out
+which key is which, watches every key light up, and writes one MIDI track per hand colour.
 
-!!! 01 Nov 2024 I wrote a small site where everyone can share their MIDI files. So you can share your recreated MIDI on it. So everyone can use your MIDI for example for learning or just listening. And we can create a big database with good midi.. [https://midishare.svsdval.ru/](https://midishare.svsdval.ru/) (no authentication required)
+Use it from a window or from the command line.
 
-[Mo Beigi's (محمد قاسم بیگی), article in which the author describes in detail his process of recreating the perfect midi.](https://mobeigi.com/blog/music/creating-perfect-midi-files-from-synthesia-piano-videos/)  (Thanks to Mo Beigi for permission to add this good article.)
+## Install
 
-[Video example on YouTube, creating midi from hybrid synthesia video & real piano video2midi 0.4.5.2](https://www.youtube.com/watch?v=5M-Q62Rhk54)
+Python 3.9+ with NumPy and OpenCV. The window uses tkinter, which comes with Python.
+On some Linux distributions it is a separate package, such as `python3-tk`.
 
-[Video example on YouTube, creating 2 channels midi, version video2midi 0.3.9.1](https://www.youtube.com/watch?v=NkAPkb7i2Ec)
-
-[Video example on YouTube, creating 6 channels midi, version video2midi 0.3.9.1](https://www.youtube.com/watch?v=seJz35iDKVY)
-
-[Video example on YouTube, creating 2 channels midi, version video2midi 0.3.0](https://youtu.be/AY0wME73Z98)
-
-[Manual "How to" Or "How to use video2midi after installing"](https://github.com/svsdval/video2midi/wiki/First-steps,-or-How-to-use-after-installing)
-
-GH already added new [discuss functionality](https://github.com/svsdval/video2midi/discussions) so we can talk without opening an issue... if you have any questions or comments, [you can open discuss](https://github.com/svsdval/video2midi/discussions) or you can write to [whatsapp](https://api.whatsapp.com/send/?phone=79635368469&text&app_absent=0) / [telegram](https://t.me/svsd_val) , i'll try to answer / help  ;)
-
-
-# EN:
-# Dependencies
-
-- python-opengl
-- python-opencv
-- python-pygame
-- python-midiutil
-
-# Install dependencies
-
-#### Debian based Linux:
-```bash
-sudo apt install python-opencv python-pygame python-midiutil python-opengl
+```
+pip install -r requirements.txt
 ```
 
-#### Arch Linux:
-```bash
-sudo pacman -S hdf5 python-opencv python-pygame python-opengl
-# Venv
-pip install midiutil
+or install the `video2midi` and `video2midi-gui` commands with `pip install .`.
+
+To get a video, any downloader works, for example
+[yt-dlp](https://github.com/yt-dlp/yt-dlp): `yt-dlp -f "bv*[height<=720]" URL`.
+720p is plenty.
+
+## The window
+
+Double-click `video2midi.pyw`, or run `python -m video2midi` with no arguments
+(`video2midi-gui` if you installed it with pip).
+
+1. **Add videos…** Each one is checked straight away. The *Keyboard* tab shows what was
+   found: every key's sample area is outlined and the Cs are labelled.
+2. If the keyboard was missed or found in the wrong place, **drag across the keyboard** in
+   the picture to show where it is. Tick *Whole frame* to see the entire video frame.
+3. Pick the options you need, then press **Convert**. Every video in the list is converted.
+   The *Notes* tab shows a piano roll of the result, and *Open folder* takes you to the
+   MIDI files.
+
+The options are the same as on the command line, described below.
+
+## Command line
+
 ```
-Or thanks to C0rn3j you can install video2midi just from AUR now using your favorite AUR helper:
-```bash
-yay -S video2midi-git
-```
-
-#### Windows + Anaconda (Python 3.9+):
-- [Read these instructions to use video2midi from GitHub on Windows](https://github.com/svsdval/video2midi/wiki/Using-video2midi-from-github-on-Windows)
-
-# Usage
-
-Download the video with your favorite melody (I recommend 720p), launch the program, adjust the keys in it, press Q and after the processing completes a MIDI file will be created.
-
-##### GNU/Linux:
-```bash
-./v2m.py ./synthesia_video.mkv
-```
-
-##### Windows + Anaconda (Python 3.9+):
-  In the Start menu, search for and open Anaconda command prompt:
-  ```bash
-  cd path to v2m.py
-  python v2m.py synthesia_video.mkv
-  ```
-
-  Controls:
-  * **h** - show/hide this help
-  * **q** - begin to recreate midi
-  * **s** - set start frame, (mods : shift, set processing start frame to the beginning)
-  * **e** - set end frame, (mods : shift, set processing end frame to the ending), on some formats, it does not work correctly, it seems like an OpenCV bug
-  * **p** - if the key is specified, it will forcibly divide the output into 2 channels regardless of the settings. Splitting will be carried out depending on the position of the key relative to the specified key. Used on video with one key color.
-  * **o** - enable or disable the ability to recognize the overlap of keys with each other. In this case, at the moment of overlapping, the end of one note and the beginning of another will be created.
-  * **i** - enable or disable ignore/lengthening of notes with minimal duration ( if enabled the notes whose duration will be less than that specified will be ignored. If disabled the notes whose duration will be less than that specified will be automatically equated to the minimum duration.)
-  * **r** - enable or disable resize function
-  * **Mouse wheel** - keys adjustment
-  * **Left mouse button** - dragging the selected key / select color from the color map
-  * **CTRL + Left mouse button** - update selected color in the color map
-  * **CTRL + 0** - disable selected color in the color map
-  * **Right mouse button** - dragging all keys, if the key is selected, the transfer is carried out relative to it.
-  * **Arrows** - keys adjustment (mods : shift)
-  * **PageUp/PageDown** - scrolling video (mods : shift)
-  * **Home/End** - go to the beginning or end of the video
-  * **F2/F3** - save / load settings.
-  * **[ / ]** - change base octave
-  * **Escape** - quit
-  * **Space** - abort re-creation and save midi file to disk
-
-
-# How it works
-
-We scan the virtual keyboard, frame by frame, and write the keys to a MIDI file...
-
-![Alt text](docs/frame47.jpg?raw=true "input from image")
-
-# Additional features
-
-All settings are loaded from an INI file, a global one can be defined in the home directory (`~/.v2m.ini`) or you can define a separate local one in the current directory (`./v2m.ini`).
-
-You can also customize the separation into channels depending on the color of the key. To do this, you need to modify the color matching to the midi channel of the track in the `v2m.ini` file.
-By default, each key color will be recorded in its own channel, so if you want to combine the channels, simply specify the same numbers for different colors.
-
-```python
-color_channel_accordance = 0,0, 1,1, 2,2, 3,3, 4,4, 5,5
+python -m video2midi VIDEO [VIDEO or FOLDER ...] [options]
 ```
 
-![Alt text](docs/multichannel.png?raw=true "multi channel midi export")
+| Option | What it does |
+| --- | --- |
+| `-o, --output PATH` | Output `.mid` file, or a folder when converting several videos. Default: next to the video. |
+| `--start T`, `--end T` | Only convert part of the video (`95`, `1:35`, `0:01:35`). |
+| `--split-at NOTE` | For one-colour videos: notes below `NOTE` (e.g. `C4`) go to a left-hand track. |
+| `--single-track` | Ignore colours and put everything on one track. |
+| `--sensitivity X` | Above 1 catches fainter key lighting, below 1 is stricter. Default 1. |
+| `--min-duration S` | Drop notes shorter than `S` seconds. Default 0.03. |
+| `--hue-tolerance DEG` | How different two colours must be to count as separate hands. Default 30. |
+| `--octave-shift N` | Move every note `N` octaves (see *Pitch* below). |
+| `--keyboard-rows TOP BOTTOM` | Only look for the keyboard between these pixel rows. |
+| `--bpm BPM` | Tempo written to the file. Note timing is the same either way. Default 120. |
+| `--debug DIR` | Write `keyboard.png` (what was detected), `notes.png` (piano roll) and `info.txt`. |
+| `--gui` | Open the window with these videos already added. |
 
-You can customize the channel mapping to a MIDI instrument. To do this, in the v2m.ini file, you need to modify the correspondence of the midi channel to the instrument.
-The default all channels is 0 midi instrument.
+`python v2m.py ...` still works as a shortcut for `python -m video2midi ...`.
 
-```python
-channel_prog_accordance = 0,0, 0,0, 0,0, 0,0, 0,0, 0,0
+## How it works
+
+1. **Find the keyboard.** About 50 frames from across the video are merged into a
+   per-pixel median, which erases falling notes, glow and particles. The row band with
+   many narrow, evenly sized dark runs is the black keys; the bright band under it is
+   the white keys. If there is a long intro or the keyboard is sometimes hidden, it
+   falls back to single frames and uses the layout most of them agree on.
+2. **Map the keys.** A regular grid of white keys is fitted to the separator lines
+   between them (or to the black keys when there are no lines). The gaps with no black
+   key are E–F and B–C, which names every key.
+3. **Read every frame.** Each key gets a small sample area. White keys are sampled
+   below the black keys and black keys in their middle, away from the glow above the
+   keyboard, so a lit key never looks like its neighbour. Decoding runs at several
+   hundred frames per second.
+4. **Detect presses.** Each key is compared with its own idle colour (CIE Lab).
+   Watermarks, labels printed on keys and uneven lighting cancel out. The on/off
+   threshold is learned from the video: the empty gap between idle noise and lit keys,
+   set separately for white and black keys. Frames where most of the keyboard changes
+   at once (cuts, fades, title cards) are ignored, and global brightness pulses are
+   cancelled.
+5. **Separate the hands.** The hue of the lit keys is clustered. White and black keys
+   are clustered separately, because renderers usually light black keys in a darker
+   shade, and then matched up. Tracks are ordered from lowest to highest, so two
+   colours become *Left hand* and *Right hand*. A key that passes from one hand to the
+   other without a gap is split into two notes.
+
+## Pitch
+
+The C nearest the middle of the keyboard is taken to be C4 (middle C). That is exact
+for 88, 76, 61 and 49-key keyboards. For zoomed-in videos that show only part of the
+keyboard it is usually right, because they tend to centre on middle C. If the result
+is an octave off, use `--octave-shift 1` or `--octave-shift -1`.
+
+## When a video doesn't convert well
+
+Look at the *Keyboard* tab in the window, or run with `--debug out` and open
+`out/keyboard.png`. Every key's sample area is outlined and the Cs are labelled.
+
+- **Keyboard not found or found in the wrong place:** drag across it in the window, or
+  use `--keyboard-rows TOP BOTTOM`.
+- **Missed notes:** raise `--sensitivity` (e.g. 1.5).
+- **Ghost notes:** lower `--sensitivity` (e.g. 0.7) or raise `--min-duration`.
+- **Hands merged into one track:** lower `--hue-tolerance`, or use `--split-at C4`
+  if both hands share a colour.
+- **Hands split into too many tracks:** raise `--hue-tolerance`, or use `--single-track`.
+
+Known limits: the keyboard must be a flat, straight-on rendering (not camera footage
+of a real piano), it must stay in one place for the whole video, and a note re-struck
+with no visible gap between the two presses is read as one long note.
+
+## Development
+
+```
+pip install -r requirements.txt pytest ruff
+python -m pytest
+ruff check . && ruff format --check .
 ```
 
-# RU:
+The tests render synthetic videos with known notes, including full and cropped
+keyboards, two hands, glow bleed, particles, watermarks, intros and low-contrast
+colours, and check that every note comes back at the right time.
 
-## зависимости
-
-- python-opengl
-- python-opencv
-- python-pygame
-- python-midiutil
-
-## установка зависимостей.
-
-#### Debian based Linux:
-```bash
-sudo apt install python-opencv python-pygame python-midiutil python-opengl
-```
-
-#### Arch Linux:
-```bash
-sudo pacman -S hdf5 python-opencv python-pygame python-opengl
-# Venv
-pip install midiutil
-```
-
-#### Windows + Anaconda (python 3.9+):
- - [Читаем эту инструкцию что бы юзать video2midi под Windows](https://github.com/svsdval/video2midi/wiki/Using-video2midi-from-github-on-Windows)
-
-## использование
-
- Скачиваем видео с понравившейся мелодией ( рекомендую 720p ) , запускаем программу, в ней регулируем клавиши жмём Q и после завершения работы будет создан midi файл.
-
-##### GNU/Linux:
-  ```bash
-  ./v2m.py ./synthesia_video.mkv
-  ```
-
-##### Windows + Anaconda (python 3.9+):
- in start menu search and open Anaconda command prompt:
-  ```bash
-  cd path to v2m.py
-  python v2m.py synthesia_video.mkv
-  ```
-
-## Управление:
-  * **h** - показать/спрятать помощь
-  * **q** - приступить к воссозданию midi
-  * **s** - Установить начальный кадр обработки (модификатор: shift, сброс на начальный кадр видео)
-  * **e** - Установить конечный кадр обработки (модификатор: shift, сброс на конечный кадр видео), на некоторых форматах, не работает корректно, похоже на баг OpenCV
-  * **p** - Если клавиша указана, принудительно разделит вывод на 2 канала не зависимо от настроек. Раздиление будет проведено в зависимости от положения клавиши относительно указаной клавиши. Используется на видео с одним цветом клавиш.
-  * **o** - Включить/выключить возможность распознавать перекрытие клавиш друг другом. В данном случае в момент перекрытия будет создано окончание одной ноты и начало другой.
-  * **i** - Включить/выключить игнорирование/удлинение нот меньше минимальной длительности ноты ( Если включено данные ноты не будут записаны в midi. Если выключено ноты длительность которых будет меньше указанной будут автоматически приравнены минимальной длительности. )
-  * **r** - Включить/выключить функцию масштабирования
-  * **Mouse wheel** - подстройка клавиш
-  * **Левая кнопка мыши** - перетаскивание выбранной клавиши / выбор цвета из карты цветов.
-  * **CTRL + Левая кнопка мыши** - обновить выбранный цвет к карте цветов.
-  * **Правая кнопка мыши** - перетаскивание всех клавиш, если клавиша выбрана, перенос осуществляется относительно неё
-  * **CTRL + 0** - Выключить выбранный цвет.
-  * **Стрелки** - подстройка клавиш (модификатор: shift)
-  * **PageUp/PageDown** - прокрутка видео (модификатор: shift, шаг по кадру)
-  * **Home/End** - переход в начало или конец видео
-  * **[ / ]** - изменить базовую октаву
-  * **F2/F3** - записать / загрузить настройки.
-  * **ESCAPE** - выход / quit
-  * **SPACE** - прервать воссоздание и записать midi файл на диск / abort re-creation and save midi file to disk
-
-## как это работает
-
-Кадр за кадром сканируется видео поток отслеживая изменения виртуальной клавиатуры после всё что зафиксировано дампим на винт.
-
-![Alt text](docs/frame47.jpg?raw=true "input from image")
-
-# Дополнительные возможности
-
-Все настройки вынесены в файл ini файл который может использоваться как общий для всех каталогов если находится в домашнем каталоге ~/.v2m.ini либо отдельный локальный для каталога ./v2m.ini.
-
-Вы можете настроить разбиение на каналы в зависимости от цвета клавиши. Для этого в файле v2m.ini нужно поправить соответствие цвета каналу midi трека.
-По умолчанию каждый цвет активирующий клавишу будет записан в собственный канал, таким образом если хотите объединить каналы просто укажите для разных цветов одинаковые номера.
-
-```python
-color_channel_accordance = 0,0, 1,1, 2,2, 3,3, 4,4, 5,5
-```
-
-![Alt text](docs/multichannel.png?raw=true "multi channel midi export")
-
-Вы можете настроить соотнесение канала к MIDI инструменту. Для этого в файле v2m.ini нужно поправить соответствие канала midi инструменту.
-По умолчанию канал равен 0 midi инструменту
-
-```python
-channel_prog_accordance = 0,0, 0,0, 0,0, 0,0, 0,0, 0,0
-```
+Based on [svsdval/video2midi](https://github.com/svsdval/video2midi). GPL-3.0.

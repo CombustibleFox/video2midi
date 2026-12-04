@@ -1,79 +1,154 @@
-import os
+"""Minimal Standard MIDI File writer and reader (no dependencies)."""
 
-from midiutil.MidiFile import MIDIFile
+from __future__ import annotations
+
+import struct
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+	from collections.abc import Iterable
+
+	from .notes import Note
+
+PPQ = 480
 
 
-class midinotes:
-	def __init__(self, midi_file_format) -> None:
-		self.debug = 0
-		self.notes = []
-		self.miditrackname = 'Sample Track'
-		self.tempo = 0
-		self.track = 0
-		self.midi_file_format = int(midi_file_format)
-		print('initialize midifile...')
-		self.mf = MIDIFile(1,file_format=self.midi_file_format,
-					removeDuplicates=True,
-					deinterleave=False,
-					adjust_origin=False)
-		print('initialize midifile done.')
+def _varlen(value: int) -> bytes:
+	out = [value & 0x7F]
+	value >>= 7
+	while value:
+		out.append(0x80 | (value & 0x7F))
+		value >>= 7
+	return bytes(reversed(out))
 
-	def addNote(self, track, channel, note, start_time, duration, volume):
-		self.notes.append( {'track' : track, 'channel' : channel, 'note' : note, 'start_time' : start_time, 'duration' : duration, 'volume' : volume } )
 
-	def sync_start_pos(self, time_delta: float = 0.25, abs_time_delta: bool = False):
-		for i in range( len(self.notes) ):
-			for j in range( i+1, len(self.notes) ):
-				if abs_time_delta:
-					if abs(self.notes[j]['start_time'] - self.notes[i]['start_time']) < time_delta:
-						self.notes[j]['start_time'] = self.notes[i]['start_time']
-				elif self.notes[j]['start_time'] - self.notes[i]['start_time'] < time_delta:
-					self.notes[j]['start_time'] = self.notes[i]['start_time']
+def _chunk(kind: bytes, data: bytes) -> bytes:
+	return kind + struct.pack('>I', len(data)) + data
 
-	def setup_track(self, time, trackName, tempo ):
-		self.miditrackname = trackName
-		self.tempo = tempo
-		self.mf.addTrackName(self.track, time, trackName)
-		self.mf.addTempo(self.track, time, tempo )
 
-	def addProgramChange(self, track, channel, program):
-		self.mf.addProgramChange(track, channel, 0, program)
+def _track(events: Iterable[tuple[int, int, bytes]]) -> bytes:
+	"""events: (tick, order, raw bytes); note-offs sort before note-ons at the same tick."""
+	data = bytearray()
+	last = 0
+	for tick, _, raw in sorted(events, key=lambda e: (e[0], e[1])):
+		data += _varlen(tick - last) + raw
+		last = tick
+	data += b'\x00\xff\x2f\x00'
+	return _chunk(b'MTrk', bytes(data))
 
-	def save_to_disk(self, filename: str) -> tuple[int, str]:
-		if len(self.notes) < 1:
-			return 0, 'No notes to save..'
-		for i in self.notes:
-			self.mf.addNote( i['track'], i['channel'], i['note'], i['start_time'], i['duration'], i['volume'] )
-		try:
-			with open(filename, 'wb') as outf:
-				self.mf.writeFile(outf)
-		except Exception as E:
-			print(f'Error on save to disk:{E}')
-			return -1, f"Can't save to disk:{filename}"
-		return 1, f'Saved to disk:{filename}'
 
-	def save_to_disk_per_channel(self, filename: str) -> tuple[int, str]:
-		if len(self.notes) < 1:
-			return 0, 'No notes to save..'
-		fname,ext = os.path.splitext(filename)
-		for channel in range(16):
-			cnt=0
+def _meta(kind: int, payload: bytes) -> bytes:
+	return bytes([0xFF, kind]) + _varlen(len(payload)) + payload
 
-			print( f' processing channel {channel}' )
-			self.mf = MIDIFile(1,file_format=self.midi_file_format)
-			self.mf.addTrackName(self.track, 0, f'{self.miditrackname} channel={channel+1} ')
-			self.mf.addTempo(self.track, 0, self.tempo )
-			self.mf.addProgramChange(0, channel, 0, 0)
-			for i in self.notes:
-				if i['channel'] == channel:
-					self.mf.addNote( i['track'], i['channel'], i['note'], i['start_time'], i['duration'], i['volume'] )
-					cnt+=1
 
-			if cnt >0:
-				try:
-					with open(f'{fname}_channel_{channel+1}{ext}', 'wb') as outf:
-						self.mf.writeFile(outf)
-				except Exception as E:
-					print(f'Error on save to disk:{E}')
+def write_midi(
+	path: str,
+	notes: list[Note],
+	bpm: float = 120.0,
+	velocity: int = 80,
+	track_names: list[str] | None = None,
+	program: int = 0,
+) -> None:
+	"""Write a type-1 MIDI file with one track (and channel) per `note.track`."""
+	ticks_per_sec = PPQ * bpm / 60
+	tracks = sorted({n.track for n in notes}) or [0]
+	conductor = [
+		(0, 0, _meta(0x51, struct.pack('>I', int(round(60_000_000 / bpm)))[1:])),
+		(0, 0, _meta(0x58, bytes([4, 2, 24, 8]))),
+	]
+	chunks = [_track(conductor)]
+	for i, t in enumerate(tracks):
+		channel = i if i < 9 else i + 1  # skip the drum channel
+		channel %= 16
+		name = track_names[i] if track_names and i < len(track_names) else f'Track {i + 1}'
+		events = [
+			(0, 0, _meta(0x03, name.encode('utf-8'))),
+			(0, 1, bytes([0xC0 | channel, program])),
+		]
+		for n in notes:
+			if n.track != t:
+				continue
+			start = int(round(n.start * ticks_per_sec))
+			end = max(int(round(n.end * ticks_per_sec)), start + 1)
+			events.append((start, 3, bytes([0x90 | channel, n.pitch, velocity])))
+			events.append((end, 2, bytes([0x80 | channel, n.pitch, 0])))
+		chunks.append(_track(events))
+	header = _chunk(b'MThd', struct.pack('>HHH', 1, len(chunks), PPQ))
+	with open(path, 'wb') as f:
+		f.write(header + b''.join(chunks))
 
-		return 1, f'Saved to disk: {fname}_channel_[1..16]{ext} '
+
+def read_midi(path: str) -> list[tuple[int, float, float, int]]:
+	"""Read notes as (pitch, start seconds, end seconds, track index)."""
+	with open(path, 'rb') as f:
+		data = f.read()
+	if data[:4] != b'MThd':
+		msg = 'not a MIDI file'
+		raise ValueError(msg)
+	_, ntracks, division = struct.unpack('>HHH', data[8:14])
+	pos = 8 + struct.unpack('>I', data[4:8])[0]
+	tempos = []  # (tick, microseconds per quarter)
+	raw_notes = []  # (pitch, start tick, end tick, track)
+	for ti in range(ntracks):
+		size = struct.unpack('>I', data[pos + 4 : pos + 8])[0]
+		body, pos = data[pos + 8 : pos + 8 + size], pos + 8 + size
+		i = tick = status = 0
+		open_notes: dict[tuple[int, int], list[int]] = {}
+		while i < len(body):
+			delta = 0
+			while True:
+				b = body[i]
+				i += 1
+				delta = (delta << 7) | (b & 0x7F)
+				if b < 0x80:
+					break
+			tick += delta
+			if body[i] >= 0x80:
+				status = body[i]
+				i += 1
+			if status == 0xFF:
+				kind = body[i]
+				i += 1
+				length = 0
+				while True:
+					b = body[i]
+					i += 1
+					length = (length << 7) | (b & 0x7F)
+					if b < 0x80:
+						break
+				if kind == 0x51:
+					tempos.append((tick, int.from_bytes(body[i : i + 3], 'big')))
+				i += length
+			elif status in (0xF0, 0xF7):
+				length = 0
+				while True:
+					b = body[i]
+					i += 1
+					length = (length << 7) | (b & 0x7F)
+					if b < 0x80:
+						break
+				i += length
+			else:
+				kind, ch = status & 0xF0, status & 0x0F
+				nbytes = 1 if kind in (0xC0, 0xD0) else 2
+				args = body[i : i + nbytes]
+				i += nbytes
+				if kind == 0x90 and args[1] > 0:
+					open_notes.setdefault((ch, args[0]), []).append(tick)
+				elif kind in (0x80, 0x90) and open_notes.get((ch, args[0])):
+					start = open_notes[(ch, args[0])].pop(0)
+					raw_notes.append((args[0], start, tick, ti))
+	tempos = sorted(tempos) or [(0, 500_000)]
+	if tempos[0][0] != 0:
+		tempos.insert(0, (0, 500_000))
+
+	def seconds(tick: int) -> float:
+		total, last_tick, last_tempo = 0.0, 0, tempos[0][1]
+		for t, tempo in tempos[1:]:
+			if t >= tick:
+				break
+			total += (t - last_tick) * last_tempo / division / 1e6
+			last_tick, last_tempo = t, tempo
+		return total + (tick - last_tick) * last_tempo / division / 1e6
+
+	return sorted((p, seconds(s), seconds(e), t) for p, s, e, t in raw_notes)
