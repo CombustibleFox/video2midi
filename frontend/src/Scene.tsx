@@ -95,5 +95,52 @@ export default function Scene({ theme }: { theme: ThemeId }) {
       </div>
     );
   }
+  if (theme === "fennec") {
+    const shapes = ["#e85d75", "#1aa39a", "#ffc23d", "#fff4e2", "#7a5fc0"];
+    const kinds = ["tri", "dia", "ring", "sq"];
+    return (
+      <div className="scene" aria-hidden="true">
+        {Array.from({ length: 14 }, (_, i) => (
+          <svg key={`s${i}`} className="star" viewBox="0 0 10 10" width={8 + (i % 3) * 4} height={8 + (i % 3) * 4}
+            style={{ left: `${(i * 41 + 7) % 97}%`, top: `${3 + ((i * 17) % 38)}%`, animationDelay: `${-((i * 0.7) % 3)}s` }}>
+            <path d="M5 0 L6.2 3.8 L10 5 L6.2 6.2 L5 10 L3.8 6.2 L0 5 L3.8 3.8 Z" fill="#fff" />
+          </svg>
+        ))}
+        <svg className="geo-sun" viewBox="0 0 200 200" width="230" height="230">
+          <defs>
+            <clipPath id="fennec-sun"><circle cx="100" cy="100" r="74" /></clipPath>
+          </defs>
+          <circle cx="100" cy="100" r="92" fill="none" stroke="#ffc23d" strokeWidth="3" strokeDasharray="10 9" opacity=".8" />
+          <g clipPath="url(#fennec-sun)">
+            <rect x="0" y="0" width="200" height="200" fill="#ffc23d" />
+            <rect x="0" y="100" width="200" height="100" fill="#ff9f5a" />
+            {[112, 128, 144, 160].map((y, i) => <rect key={y} x="0" y={y} width="200" height={5 + i * 2} fill="#e85d75" opacity=".9" />)}
+          </g>
+          <circle cx="100" cy="100" r="74" fill="none" stroke="#2d2a4a" strokeWidth="4" />
+        </svg>
+        {Array.from({ length: 12 }, (_, i) => (
+          <span key={i} className={`geo ${kinds[i % kinds.length]}`} style={{
+            left: `${(i * 31 + 4) % 96}%`, color: shapes[i % shapes.length],
+            width: 14 + ((i * 7) % 14), height: 14 + ((i * 7) % 14),
+            animationDuration: `${16 + ((i * 5) % 12)}s`, animationDelay: `${-((i * 4) % 22)}s`,
+          }} />
+        ))}
+        <svg className="hills" viewBox="0 0 1200 260" preserveAspectRatio="none" style={{ height: "28vh" }}>
+          <defs>
+            <pattern id="fennec-zig" width="40" height="20" patternUnits="userSpaceOnUse">
+              <path d="M0 15 L10 5 L20 15 L30 5 L40 15" fill="none" stroke="#e85d75" strokeWidth="3" opacity=".55" />
+            </pattern>
+            <pattern id="fennec-dots" width="36" height="36" patternUnits="userSpaceOnUse">
+              <path d="M18 10 L24 18 L18 26 L12 18 Z" fill="#1aa39a" opacity=".35" />
+            </pattern>
+          </defs>
+          <path d="M0 120 Q180 50 380 110 Q560 160 760 90 Q960 30 1200 100 V260 H0 Z" fill="#f2b97a" stroke="#2d2a4a" strokeWidth="4" />
+          <path d="M0 120 Q180 50 380 110 Q560 160 760 90 Q960 30 1200 100 V260 H0 Z" fill="url(#fennec-zig)" />
+          <path d="M0 190 Q240 130 520 180 Q760 220 1000 160 Q1110 140 1200 150 V260 H0 Z" fill="#e8955e" stroke="#2d2a4a" strokeWidth="4" />
+          <path d="M0 190 Q240 130 520 180 Q760 220 1000 160 Q1110 140 1200 150 V260 H0 Z" fill="url(#fennec-dots)" />
+        </svg>
+      </div>
+    );
+  }
   return null;
 }

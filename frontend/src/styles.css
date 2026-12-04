@@ -74,6 +74,19 @@
   --head-font: "Chalkboard SE", "Comic Sans MS", "Marker Felt", "Trebuchet MS", cursive; --head-weight: 800;
 }
 
+/* Desert dusk with a fennec fox girl: crisp geometric shapes, indigo outlines, coral, teal and mustard. */
+:root[data-theme="fennec"] {
+  color-scheme: light;
+  --page-bg: linear-gradient(#b7a3e2 0%, #cdb6e4 30%, #f4b3a4 66%, #fbd3a1 100%) fixed;
+  --card: rgba(255, 249, 238, .95); --card-border: #2d2a4a; --card-shadow: 6px 6px 0 #2d2a4a;
+  --text: #2d2a4a; --muted: #6d6488; --line: #ecdcc4; --field-bg: #fffdf8;
+  --accent: #e85d75; --accent-text: #fff; --btn-bg: #ffd66b; --btn-text: #2d2a4a; --btn-border: #2d2a4a;
+  --right: #1aa39a; --left: #e85d75; --err: #c92a4a; --ok: #148a7f; --focus: #7a5fc0;
+  --roll-a: #3a355e; --roll-b: #302b52; --roll-octave: #5a5385; --roll-edge: #1d1a33; --playhead: #ffc23d;
+  --radius: 6px; --border-w: 3px; --font: "Avenir Next", "Century Gothic", "Trebuchet MS", "Segoe UI", system-ui, sans-serif;
+  --head-font: "Futura", "Century Gothic", "Avenir Next", "Trebuchet MS", sans-serif; --head-weight: 800;
+}
+
 /* ---------- Base ---------- */
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--page-bg); color: var(--text); font: 15px/1.5 var(--font); min-height: 100vh; }
@@ -194,7 +207,7 @@ button.link { background: none; border: 0; padding: 0; color: var(--accent); tex
 footer { position: relative; z-index: 1; width: fit-content; max-width: 100%; margin: 22px auto 0; padding: 5px 16px; text-align: center; font-size: 12.5px;
   color: var(--text); background: var(--card); border: 1px solid var(--line); border-radius: 999px; }
 
-/* ---------- Playful extras (Road Trip, Seaside Adventure, Fox Den) ---------- */
+/* ---------- Playful extras (Road Trip, Seaside Adventure, Fox Den, Fennec Dunes) ---------- */
 :root[data-playful="yes"] h2 { text-shadow: 2px 2px 0 color-mix(in srgb, var(--accent) 30%, transparent); }
 :root[data-playful="yes"] button, :root[data-playful="yes"] a.button { box-shadow: 3px 3px 0 var(--card-border); font-weight: 700; }
 :root[data-playful="yes"] button:hover:not(:disabled), :root[data-playful="yes"] a.button:hover { transform: translate(-1px, -2px) rotate(-1deg); box-shadow: 5px 5px 0 var(--card-border); }
@@ -211,6 +224,12 @@ footer { position: relative; z-index: 1; width: fit-content; max-width: 100%; ma
 :root[data-theme="fox"] .track { background: #8a5a3a; border-color: #4a2410; }
 :root[data-theme="fox"] .track .fill { background: repeating-linear-gradient(45deg, #ff9f43 0 10px, #e8590c 10px 20px); }
 :root[data-theme="fox"] .rider .mascot { animation: bounce .45s ease-in-out infinite; }
+:root[data-theme="fennec"] .track { background: #3a355e; border-color: #2d2a4a; }
+:root[data-theme="fennec"] .track .fill { background: linear-gradient(135deg, #e85d75 25%, transparent 25%) 0 0 / 20px 20px, linear-gradient(225deg, #e85d75 25%, transparent 25%) 0 0 / 20px 20px, #ffc23d; }
+:root[data-theme="fennec"] .rider .mascot { animation: bounce .5s ease-in-out infinite; }
+:root[data-theme="fennec"] .stepper li { border-radius: 4px; }
+:root[data-theme="fennec"] .brand p { color: var(--text); }
+.wave { animation: wave 1.2s ease-in-out infinite alternate; }
 :root[data-theme="neon"] h2, :root[data-theme="neon"] .stats b { text-shadow: 0 0 12px color-mix(in srgb, var(--accent) 70%, transparent); }
 :root[data-theme="neon"] button.primary, :root[data-theme="neon"] a.button.primary { box-shadow: 0 0 16px color-mix(in srgb, var(--accent) 60%, transparent); }
 
@@ -223,6 +242,13 @@ footer { position: relative; z-index: 1; width: fit-content; max-width: 100%; ma
 .scene .bubble { position: absolute; bottom: -40px; border-radius: 50%; border: 2px solid rgba(255,255,255,.7); background: radial-gradient(circle at 30% 30%, rgba(255,255,255,.7), rgba(255,255,255,.12) 60%); animation: rise linear infinite; }
 .scene .seabed { position: absolute; left: 0; bottom: 0; width: 100%; height: 20vh; min-height: 110px; }
 .scene .weed { animation: sway 4s ease-in-out infinite; }
+.scene .geo-sun { position: absolute; right: 3%; top: 4%; width: 190px; height: 190px; }
+.scene .star { position: absolute; animation: twinkle 3s ease-in-out infinite; }
+.scene .geo { position: absolute; bottom: -40px; animation: risespin linear infinite; opacity: .8; }
+.scene .geo.tri { background: currentColor; clip-path: polygon(50% 0, 100% 100%, 0 100%); }
+.scene .geo.dia { background: currentColor; clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%); }
+.scene .geo.ring { border: 4px solid currentColor; border-radius: 50%; }
+.scene .geo.sq { border: 4px solid currentColor; }
 .scene .leaf { position: absolute; top: -30px; border-radius: 0 100% 0 100%; opacity: .85; animation: fall linear infinite; }
 .wheel { animation: spin .6s linear infinite; } .leg { animation: run .28s ease-in-out infinite alternate; } .leg.l2 { animation-direction: alternate-reverse; } .tail { animation: wag .5s ease-in-out infinite alternate; }
 @keyframes drift { to { transform: translateX(calc(100vw + 520px)); } }
@@ -236,6 +262,9 @@ footer { position: relative; z-index: 1; width: fit-content; max-width: 100%; ma
 @keyframes rise { to { transform: translateY(-115vh) translateX(20px); } }
 @keyframes sway { 50% { transform: skewX(7deg); } }
 @keyframes shimmer { 50% { opacity: .35; } }
+@keyframes twinkle { 50% { opacity: .25; transform: scale(.7); } }
+@keyframes wave { to { transform: rotate(-14deg); } }
+@keyframes risespin { to { transform: translateY(-115vh) translateX(30px) rotate(540deg); } }
 @keyframes pulse { 50% { transform: scale(1.18); } }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
 
