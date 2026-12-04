@@ -35,6 +35,8 @@ export interface JobState {
   progress: number;
   message: string;
   error: string | null;
+  error_kind: "missing" | "refused" | "unavailable" | "failed" | null; // why a download failed
+  url: string | null;
   version: number;
   has_keyboard: boolean;
   has_image: boolean;
@@ -134,6 +136,8 @@ export const convertJob = (id: string, options: Options, octaveShift: number) =>
   call<JobState>("POST", `api/jobs/${id}/convert`, { ...options, octave_shift: octaveShift });
 export const cancelJob = (id: string) => call<JobState>("POST", `api/jobs/${id}/cancel`);
 export const getResult = (id: string) => call<Result>("GET", `api/jobs/${id}/result`);
+/** Install or update yt-dlp for the Python video2midi runs on. Takes effect without a restart. */
+export const updateYtdlp = () => call<{ version: string; python: string }>("POST", "api/ytdlp/update", {});
 export const ping = () => fetch("api/ping").catch(() => undefined);
 
 export function deleteJob(id: string) {

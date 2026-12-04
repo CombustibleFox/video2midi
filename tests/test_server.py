@@ -178,3 +178,50 @@ def test_ytdlp_version_age() -> None:
 	assert version_age('2026.11.23.233417', date(2026, 12, 23)) == 30  # nightly
 	assert version_age(None) is None
 	assert version_age('unknown') is None
+
+
+FAKE_YTDLP = """
+import os, shutil, sys
+args = sys.argv[1:]
+if '--version' in args:
+	print('2020.01.01')
+	sys.exit(0)
+url = args[-1]
+if 'broken' in url:
+	print('ERROR: [youtube] abc: The page needs to be reloaded.')
+	sys.exit(1)
+out = args[args.index('-o') + 1].replace('%(ext)s', 'mp4')
+print('V2M-TITLE Fake Song: a test')
+print('V2M-PROGRESS 50 100 NA')
+shutil.copy(os.environ['FAKE_VIDEO'], out)
+print('V2M-PROGRESS 100 100 NA')
+"""
+
+
+@pytest.fixture
+def fake_ytdlp(tmp_path, monkeypatch):
+	"""A stand-in yt-dlp, found before the real one, that downloads a synthetic video."""
+	package = tmp_path / 'fake' / 'yt_dlp'
+	package.mkdir(parents=True)
+	(package / '__init__.py').write_text('')
+	(package / '__main__.py').write_text(FAKE_YTDLP)
+	scene = Scene(duration=3.0)
+	scene.notes = random_notes(scene, 8)
+	render(scene, str(tmp_path / 'fake.mp4'))
+	monkeypatch.setenv('PYTHONPATH', str(tmp_path / 'fake'))
+	monkeypatch.setenv('FAKE_VIDEO', str(tmp_path / 'fake.mp4'))
+
+
+def test_download_from_a_link(server, fake_ytdlp) -> None:
+	status, job = call(server, 'POST', '/api/jobs', {'url': 'https://youtu.be/fine'})
+	assert status == 200 and job['url'] == 'https://youtu.be/fine'
+	job = wait(server, job['id'], {'ready'})
+	assert job['status'] == 'ready' and job['has_keyboard']
+	assert job['title'] == 'Fake Song: a test'
+
+	_, job = call(server, 'POST', '/api/jobs', {'url': 'https://youtu.be/broken'})
+	job = wait(server, job['id'], {'ready'})
+	assert job['status'] == 'error' and job['error_kind'] == 'failed'
+	assert 'The page needs to be reloaded. Your yt-dlp (2020.01.01) is' in job['error']
+	_, info = call(server, 'GET', '/api/ytdlp')
+	assert info['version'] == '2020.01.01'

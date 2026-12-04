@@ -18,8 +18,10 @@ The first time, the launcher installs the packages video2midi needs (NumPy, Open
 yt-dlp), which takes a minute. After that it opens video2midi in your web browser straight
 away. On Windows you can also drop video files onto `video2midi.bat` to open them.
 
-Paste a YouTube link, or drop in a video file. If YouTube refuses the download, save the
-video with any downloader, for example [yt-dlp](https://github.com/yt-dlp/yt-dlp):
+Paste a YouTube link, or drop in a video file. YouTube changes often and older versions of
+yt-dlp (the downloader) stop working, so when a download fails the page offers to update
+yt-dlp and try again; the launchers also update it once it is a month old. If YouTube
+still refuses, save the video with any downloader, for example [yt-dlp](https://github.com/yt-dlp/yt-dlp):
 `yt-dlp -f "bv*[height<=720]" URL`. 720p is plenty.
 
 ## Install by hand

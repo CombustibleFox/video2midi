@@ -36,7 +36,18 @@ from . import __version__
 from .cli import VIDEO_EXTS, parse_time
 from .convert import Cancelled, Options, Result, convert, locate_keyboard, track_names
 from .keyboard import KeyboardNotFoundError, parse_note
-from .media import MAX_CLIP, cut_clip, download, ensure_readable, grab_frame, safe_filename
+from .media import (
+	MAX_CLIP,
+	DownloadError,
+	cut_clip,
+	download,
+	ensure_readable,
+	grab_frame,
+	python_exe,
+	safe_filename,
+	update_ytdlp,
+	ytdlp_version,
+)
 from .midi import write_midi
 from .notes import Settings
 from .video import Video
@@ -89,6 +100,7 @@ class Job:
 	progress: float = 0.0
 	message: str = ''
 	error: str = ''
+	error_kind: str = ''  # download failures: missing, refused, unavailable, failed
 	version: int = 0
 	info: dict = field(default_factory=dict)  # width, height, fps, duration
 	image: np.ndarray | None = None  # clean frame the keyboard was searched in
@@ -125,6 +137,8 @@ class Job:
 				'progress': round(self.progress, 4),
 				'message': self.message,
 				'error': self.error or None,
+				'error_kind': self.error_kind or None,
+				'url': self.url or None,
 				'version': self.version,
 				'has_keyboard': self.keyboard is not None,
 				'has_image': self.image is not None,
@@ -185,6 +199,8 @@ def prepare(job: Job) -> None:
 		job.update(status='finding', progress=0.0, message='Looking for the keyboard')
 		job.video = ensure_readable(job.video)
 		search_keyboard(job)
+	except DownloadError as e:
+		job.update(status='error', error=_sentence(e), error_kind=e.kind, message='Download failed')
 	except Exception as e:  # shown in the page
 		job.update(status='error', error=_sentence(e), message='Failed')
 
@@ -384,6 +400,7 @@ class Server(ThreadingHTTPServer):
 		self.jobs = jobs or Jobs()
 		self.exit_when_idle = exit_when_idle
 		self.last_seen = time.time()
+		self.update_lock = threading.Lock()
 
 	@property
 	def url(self) -> str:
@@ -400,6 +417,8 @@ ROUTES: list[tuple[str, re.Pattern, str]] = [
 	(m, re.compile(p), f)
 	for m, p, f in [
 		('GET', r'/api/ping', 'ping'),
+		('GET', r'/api/ytdlp', 'ytdlp'),
+		('POST', r'/api/ytdlp/update', 'ytdlp_update'),
 		('POST', r'/api/jobs', 'create'),
 		('GET', r'/api/jobs/(\w{32})', 'status'),
 		('DELETE', r'/api/jobs/(\w{32})', 'delete'),
@@ -535,6 +554,20 @@ class Handler(BaseHTTPRequestHandler):
 
 	def api_ping(self) -> None:
 		self._json({'app': 'video2midi', 'version': __version__})
+
+	def api_ytdlp(self) -> None:
+		self._json({'version': ytdlp_version(), 'python': python_exe()})
+
+	def api_ytdlp_update(self) -> None:
+		"""Install or update yt-dlp for the Python video2midi runs on (takes effect at once)."""
+		if self.headers.get('Content-Type', '').split(';')[0] != 'application/json':
+			raise ApiError(415, 'Expected JSON.')  # a plain form from another site cannot trigger this
+		with self.server.update_lock:
+			try:
+				version = update_ytdlp()
+			except OSError as e:
+				raise ApiError(500, _sentence(e)) from e
+		self._json({'version': version, 'python': python_exe()})
 
 	def api_create(self) -> None:
 		"""JSON {url} or {path} (a video on this computer), or the video itself as the body."""

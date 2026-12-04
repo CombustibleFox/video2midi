@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { convertJob, DEFAULT_OPTIONS, deleteJob, Options, WORKING } from "./api";
+import { convertJob, createFromUrl, DEFAULT_OPTIONS, deleteJob, Options, updateYtdlp, WORKING } from "./api";
 import CheckView from "./CheckView";
 import Mascot from "./Mascot";
 import Progress from "./Progress";
@@ -18,11 +18,11 @@ const jobFromHash = () => /job=(\w{32})/.exec(window.location.hash)?.[1] ?? null
 export default function App() {
   const [theme, setTheme] = useTheme();
   const [jobId, setJobIdState] = useState<string | null>(jobFromHash);
-  const [fromLink, setFromLink] = useState(false);
   const [options, setOptions] = useStored<Options>("v2m-options", DEFAULT_OPTIONS);
   const [octave, setOctave] = useState(0);
   const [adjusting, setAdjusting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [updating, setUpdating] = useState<string | null>(null);
   const [job, lost, setJob] = useJob(jobId);
 
   const setJobId = (id: string | null) => {
@@ -49,6 +49,25 @@ export default function App() {
     if (old) window.setTimeout(() => deleteJob(old), 500); // after any check on it that is under way
   };
 
+  // A failed download: update yt-dlp (YouTube breaks old versions often) and try the link again.
+  const updateAndRetry = async () => {
+    if (!job?.url) return;
+    setError(null);
+    setUpdating(job.error_kind === "missing" ? "Installing yt-dlp…" : "Updating yt-dlp…");
+    try {
+      const { version } = await updateYtdlp();
+      setUpdating(`yt-dlp ${version} is ready. Trying the link again…`);
+      const next = await createFromUrl(job.url);
+      const old = jobId;
+      setJobId(next.id);
+      if (old) deleteJob(old);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setUpdating(null);
+    }
+  };
+
   const convert = async () => {
     if (!jobId) return;
     setError(null);
@@ -67,7 +86,8 @@ export default function App() {
   const checking = !!job && (status === "ready" || (status === "finding" && job.has_image) || (status === "done" && adjusting) || (status === "error" && adjusting && job.has_image));
   const showResult = status === "done" && !adjusting;
   const failed = status === "error" && !checking;
-  const step: 1 | 2 | 3 = !jobId || status === "downloading" || status === "queued" || (status === "finding" && !checking) ? 1 : checking || failed ? 2 : 3;
+  const step: 1 | 2 | 3 =
+    !jobId || status === "downloading" || status === "queued" || (status === "finding" && !checking) || (failed && !job?.has_image) ? 1 : checking || failed ? 2 : 3;
 
   return (
     <>
@@ -92,17 +112,28 @@ export default function App() {
           <div className="card">
             <h2>That didn't work</h2>
             <p className="notice err" role="alert">{job!.error}</p>
-            {fromLink && <p className="muted">If the download was refused, save the video with any downloader and drop the file in instead.</p>}
+            {job!.url && job!.error_kind && job!.error_kind !== "unavailable" && (
+              <p className="muted">
+                YouTube changes often, and older versions of yt-dlp (the downloader video2midi uses) stop working. Updating it
+                usually fixes this. If it still fails, save the video with any downloader and drop the file in instead.
+              </p>
+            )}
+            {updating && <p role="status"><strong>{updating}</strong></p>}
             <div className="row">
+              {job!.url && job!.error_kind && job!.error_kind !== "unavailable" && (
+                <button className="primary" disabled={!!updating} onClick={updateAndRetry}>
+                  {job!.error_kind === "missing" ? "Install yt-dlp and try again" : "Update yt-dlp and try again"}
+                </button>
+              )}
               {job!.has_image && <button onClick={() => setAdjusting(true)}>Back to the keyboard</button>}
-              <button className="primary" onClick={reset}>Try another video</button>
+              <button className={job!.error_kind ? "" : "primary"} disabled={!!updating} onClick={reset}>Try another video</button>
             </div>
           </div>
         )}
 
-        {!jobId && <StartForm options={options} onOptions={setOptions} onStarted={(id, link) => { setJobId(id); setFromLink(link); }} />}
+        {!jobId && <StartForm options={options} onOptions={setOptions} onStarted={setJobId} />}
         {jobId && !job && !lost && <div className="card"><p className="muted">Loading…</p></div>}
-        {working && !checking && <Progress job={job} theme={theme} isLink={fromLink} />}
+        {working && !checking && <Progress job={job} theme={theme} isLink={!!job?.url} />}
         {checking && (
           <CheckView job={job!} options={options} onOptions={setOptions} octave={octave} onOctave={setOctave} onConvert={convert} onBack={reset} />
         )}

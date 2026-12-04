@@ -6,7 +6,7 @@ import SettingsPanel from "./SettingsPanel";
 interface Props {
   options: Options;
   onOptions: (o: Options) => void;
-  onStarted: (id: string, fromLink: boolean) => void;
+  onStarted: (id: string) => void;
 }
 
 const fmtSize = (b: number) => (b > 1e9 ? `${(b / 1e9).toFixed(1)} GB` : `${(b / 1e6).toFixed(1)} MB`);
@@ -37,7 +37,7 @@ export default function StartForm({ options, onOptions, onStarted }: Props) {
     setBusy(true);
     try {
       const job = file ? await createFromFile(file) : await createFromUrl(url.trim());
-      onStarted(job.id, !file);
+      onStarted(job.id);
     } catch (err) {
       setError((err as Error).message);
       setBusy(false);

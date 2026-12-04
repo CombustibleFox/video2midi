@@ -7,6 +7,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 from typing import TYPE_CHECKING
 
 import cv2
@@ -16,15 +17,44 @@ if TYPE_CHECKING:
 
 MAX_CLIP = 60.0  # seconds
 STALE_DAYS = 30  # YouTube changes often; older yt-dlp versions stop working
-UPDATE_HINT = 'python -m pip install -U yt-dlp'
+# Video only; prefer H.264 so OpenCV can decode it without a transcode. 720p is plenty.
+FORMAT = 'bestvideo[height<=1080][vcodec^=avc1]/bestvideo[height<=1080]/best[height<=1080]/best'
+_NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)  # Windows: no console flashing up
+
+
+class DownloadError(RuntimeError):
+	"""A failed download. `kind`: missing (no yt-dlp), refused (sign-in wall), unavailable, or failed."""
+
+	def __init__(self, message: str, kind: str) -> None:
+		super().__init__(message)
+		self.kind = kind
+
+
+def python_exe() -> str:
+	"""The Python video2midi runs on, as a console program (pythonw.exe cannot report back)."""
+	exe = sys.executable
+	head, tail = os.path.split(exe)
+	if tail.lower() == 'pythonw.exe' and os.path.exists(os.path.join(head, 'python.exe')):
+		return os.path.join(head, 'python.exe')
+	return exe
+
+
+def _run(args: list[str], timeout: float) -> subprocess.CompletedProcess:
+	env = {**os.environ, 'PYTHONIOENCODING': 'utf-8', 'NO_COLOR': '1'}
+	return subprocess.run(
+		[python_exe(), *args], capture_output=True, timeout=timeout, env=env, creationflags=_NO_WINDOW, check=False
+	)
 
 
 def ytdlp_version() -> str | None:
+	"""Version of the yt-dlp installed right now for this Python (it is run as its own process,
+	so an update made while video2midi runs counts at once)."""
 	try:
-		from yt_dlp.version import __version__  # noqa: PLC0415 - optional
-	except ImportError:
+		r = _run(['-m', 'yt_dlp', '--version'], 60)
+	except (OSError, subprocess.SubprocessError):
 		return None
-	return str(__version__)
+	text = r.stdout.decode(errors='replace').strip()
+	return text.splitlines()[-1] if r.returncode == 0 and text else None
 
 
 def version_age(version: str | None, today: datetime.date | None = None) -> int | None:
@@ -43,6 +73,26 @@ def ytdlp_stale() -> bool:
 	return age is None or age >= STALE_DAYS
 
 
+def update_ytdlp() -> str:
+	"""Install or update yt-dlp for this Python; returns the new version."""
+	output = ''
+	for extra in ([], ['--user']):  # --user when the Python folder is not writable
+		try:
+			r = _run(['-m', 'pip', 'install', '--disable-pip-version-check', '-U', 'yt-dlp', *extra], 600)
+		except (OSError, subprocess.SubprocessError) as e:
+			output = str(e)
+			continue
+		output = (r.stdout + r.stderr).decode(errors='replace')
+		if r.returncode == 0:
+			break
+	version = ytdlp_version()
+	if not version:
+		lines = [line for line in output.strip().splitlines() if line.strip()]
+		msg = 'updating yt-dlp failed: ' + (lines[-1] if lines else 'no output from pip')
+		raise OSError(msg)
+	return version
+
+
 def safe_filename(name: str | None, default: str = 'output') -> str:
 	"""A video title as a file name: no path or reserved characters, no trailing dots, not absurdly long."""
 	name = re.sub(r'[\\/:*?"<>|\x00-\x1f]+', ' ', name or '')
@@ -56,69 +106,86 @@ def download(
 	progress: Callable[[float], None] | None = None,
 	on_title: Callable[[str], None] | None = None,
 ) -> str:
-	"""Download a video (YouTube or anything else yt-dlp knows) into `folder`."""
+	"""Download a video (YouTube or anything else yt-dlp knows) into `folder`.
+
+	yt-dlp runs as its own process with this Python, so updating it takes effect without a restart.
+	"""
+	args = [
+		*('-m', 'yt_dlp', '--no-playlist', '--no-warnings', '--quiet', '--progress', '--newline', '--no-simulate'),
+		*('-f', FORMAT, '-o', os.path.join(folder, 'source.%(ext)s')),
+		*('--print', 'before_dl:V2M-TITLE %(title)s'),
+		*(
+			'--progress-template',
+			'download:V2M-PROGRESS %(progress.downloaded_bytes)s %(progress.total_bytes)s %(progress.total_bytes_estimate)s',
+		),
+		'--',
+		url,
+	]
+	env = {**os.environ, 'PYTHONIOENCODING': 'utf-8', 'NO_COLOR': '1'}
 	try:
-		import yt_dlp  # noqa: PLC0415 - optional, only needed for links
-	except ImportError as e:
-		msg = (
-			'downloading needs the yt-dlp package. Install it with  python -m pip install yt-dlp  and start '
-			'video2midi again, or save the video and drop the file in instead'
+		proc = subprocess.Popen(
+			[python_exe(), *args],
+			stdout=subprocess.PIPE,
+			stderr=subprocess.STDOUT,
+			env=env,
+			creationflags=_NO_WINDOW,
 		)
-		raise RuntimeError(msg) from e
-
-	def hook(d: dict) -> None:
-		if progress and d.get('status') == 'downloading':
-			total = d.get('total_bytes') or d.get('total_bytes_estimate') or 0
-			progress(min(d.get('downloaded_bytes', 0) / total, 1.0) if total else 0.0)
-
-	opts = {
-		# Video only; prefer H.264 so OpenCV can decode it without a transcode. 720p is plenty.
-		'format': 'bestvideo[height<=1080][vcodec^=avc1]/bestvideo[height<=1080]/best[height<=1080]/best',
-		'outtmpl': os.path.join(folder, 'source.%(ext)s'),
-		'noplaylist': True,
-		'quiet': True,
-		'no_warnings': True,
-		'progress_hooks': [hook],
-		'logger': _Silent(),  # errors come back as exceptions; pythonw has no console to print to
-	}
-	try:
-		with yt_dlp.YoutubeDL(opts) as ydl:
-			info = ydl.extract_info(url, download=True)
-	except yt_dlp.utils.DownloadError as e:
-		text = re.sub(r'\x1b\[[0-9;]*m', '', str(e)).removeprefix('ERROR: ')
-		if 'unavailable' in text or 'Private video' in text or 'Unsupported URL' in text:
-			msg = f'that video cannot be downloaded: {text}'
-		elif 'not a bot' in text or 'Sign in' in text:
-			msg = (
-				'YouTube refused the download (it wants a signed-in browser for this video). '
-				'Save the video with a downloader of your own and drop the file in instead'
-			)
-		else:
-			version = ytdlp_version()
-			age = version_age(version)
-			old = f', and your yt-dlp ({version}) is {age} days old' if age is not None and age >= 14 else ''
-			msg = (
-				f'the download failed: {text}. YouTube changes often{old}. Update yt-dlp with  {UPDATE_HINT}  '
-				'and start video2midi again. If that does not help, save the video with a downloader of your own '
-				'and drop the file in instead'
-			)
-		raise RuntimeError(msg) from e
-	if on_title and isinstance(info, dict) and info.get('title'):
-		on_title(str(info['title']))
+	except OSError as e:
+		msg = f'could not start yt-dlp: {e}'
+		raise DownloadError(msg, 'failed') from e
+	errors, other = [], []
+	assert proc.stdout is not None
+	for raw in proc.stdout:
+		line = re.sub(r'\x1b\[[0-9;]*m', '', raw.decode('utf-8', errors='replace')).strip()
+		if line.startswith('V2M-TITLE '):
+			if on_title:
+				on_title(line[len('V2M-TITLE ') :])
+		elif line.startswith('V2M-PROGRESS '):
+			done, total, estimate = (_number(x) for x in line.split()[1:4])
+			total = total or estimate
+			if progress and total:
+				progress(min(done / total, 1.0))
+		elif line.startswith('ERROR:'):
+			errors.append(line.removeprefix('ERROR:').strip())
+		elif line:
+			other.append(line)
+	proc.wait()
 	files = sorted(
 		os.path.join(folder, f) for f in os.listdir(folder) if f.startswith('source.') and not f.endswith(('.part', '.ytdl'))
 	)
-	if not files:
-		msg = 'the download produced no file'
-		raise RuntimeError(msg)
-	return files[0]
+	if proc.returncode == 0 and files:
+		return files[0]
+	raise _explain(errors[-1] if errors else (other[-1] if other else 'yt-dlp gave no reason'))
 
 
-class _Silent:
-	def debug(self, _: str) -> None:
-		pass
+def _number(text: str) -> float:
+	try:
+		return float(text)
+	except ValueError:
+		return 0.0
 
-	info = warning = error = debug
+
+def _explain(text: str) -> DownloadError:
+	"""A failed download as a message that says what to do about it."""
+	if 'No module named yt_dlp' in text:
+		return DownloadError(
+			'downloading from links needs yt-dlp, which is not installed for the Python video2midi runs on', 'missing'
+		)
+	if 'unavailable' in text or 'Private video' in text or 'Unsupported URL' in text:
+		return DownloadError(f'that video cannot be downloaded: {text}', 'unavailable')
+	if 'not a bot' in text or 'Sign in' in text:
+		return DownloadError(
+			'YouTube refused the download (it wants a signed-in browser for this video). A newer yt-dlp may get '
+			'through; otherwise save the video with a downloader of your own and drop the file in',
+			'refused',
+		)
+	version = ytdlp_version()
+	age = version_age(version)
+	if age is not None and age >= 14:
+		about = f'Your yt-dlp ({version}) is {age} days old'
+	else:
+		about = f'Used yt-dlp {version or "(unknown version)"} with {python_exe()}'
+	return DownloadError(f'the download failed: {text.rstrip(".")}. {about}', 'failed')
 
 
 def ensure_readable(path: str) -> str:
