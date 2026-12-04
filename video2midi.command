@@ -28,4 +28,10 @@ if ! "$PY" -c 'import numpy, cv2, yt_dlp' 2>/dev/null; then
 	}
 fi
 
+# YouTube changes often and old yt-dlp versions stop working: update it once it is a month old.
+if ! "$PY" -c 'import sys; from video2midi.media import ytdlp_stale; sys.exit(ytdlp_stale())' 2>/dev/null; then
+	echo "Updating yt-dlp, which downloads videos from YouTube..."
+	"$PY" -m pip install -q -U yt-dlp || "$PY" -m pip install -q --user -U yt-dlp || echo "(could not update yt-dlp; carrying on)"
+fi
+
 exec "$PY" -m video2midi --gui "$@"

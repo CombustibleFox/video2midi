@@ -9,6 +9,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from datetime import date
 
 import pytest
 
@@ -18,6 +19,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from synth import Scene, random_notes, render
 
 from video2midi import server as server_module
+from video2midi.media import version_age
 from video2midi.midi import read_midi
 from video2midi.server import Jobs, Server
 
@@ -169,3 +171,10 @@ def test_stops_when_the_page_is_gone(server, monkeypatch) -> None:
 	assert not watcher.is_alive()
 	call(server, 'GET', '/api/ping')
 	assert time.time() - server.last_seen < 1  # every request counts as the page being there
+
+
+def test_ytdlp_version_age() -> None:
+	assert version_age('2026.11.23', date(2026, 12, 4)) == 11
+	assert version_age('2026.11.23.233417', date(2026, 12, 23)) == 30  # nightly
+	assert version_age(None) is None
+	assert version_age('unknown') is None

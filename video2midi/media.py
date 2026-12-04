@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime
 import os
 import re
 import shutil
@@ -14,6 +15,32 @@ if TYPE_CHECKING:
 	from collections.abc import Callable
 
 MAX_CLIP = 60.0  # seconds
+STALE_DAYS = 30  # YouTube changes often; older yt-dlp versions stop working
+UPDATE_HINT = 'python -m pip install -U yt-dlp'
+
+
+def ytdlp_version() -> str | None:
+	try:
+		from yt_dlp.version import __version__  # noqa: PLC0415 - optional
+	except ImportError:
+		return None
+	return str(__version__)
+
+
+def version_age(version: str | None, today: datetime.date | None = None) -> int | None:
+	"""Days since a yt-dlp release, from its version (`2026.11.23`, nightlies add `.123456`)."""
+	try:
+		year, month, day = (int(p) for p in (version or '').split('.')[:3])
+		released = datetime.date(year, month, day)
+	except ValueError:
+		return None
+	return ((today or datetime.date.today()) - released).days
+
+
+def ytdlp_stale() -> bool:
+	"""Is the installed yt-dlp missing or a month or more old? The launchers update it then."""
+	age = version_age(ytdlp_version())
+	return age is None or age >= STALE_DAYS
 
 
 def safe_filename(name: str | None, default: str = 'output') -> str:
@@ -52,19 +79,29 @@ def download(
 		'quiet': True,
 		'no_warnings': True,
 		'progress_hooks': [hook],
+		'logger': _Silent(),  # errors come back as exceptions; pythonw has no console to print to
 	}
 	try:
 		with yt_dlp.YoutubeDL(opts) as ydl:
 			info = ydl.extract_info(url, download=True)
 	except yt_dlp.utils.DownloadError as e:
 		text = re.sub(r'\x1b\[[0-9;]*m', '', str(e)).removeprefix('ERROR: ')
-		if 'not a bot' in text or 'Sign in' in text:
+		if 'unavailable' in text or 'Private video' in text or 'Unsupported URL' in text:
+			msg = f'that video cannot be downloaded: {text}'
+		elif 'not a bot' in text or 'Sign in' in text:
 			msg = (
 				'YouTube refused the download (it wants a signed-in browser for this video). '
 				'Save the video with a downloader of your own and drop the file in instead'
 			)
 		else:
-			msg = f'the download failed ({text}). Updating yt-dlp often helps: python -m pip install -U yt-dlp'
+			version = ytdlp_version()
+			age = version_age(version)
+			old = f', and your yt-dlp ({version}) is {age} days old' if age is not None and age >= 14 else ''
+			msg = (
+				f'the download failed: {text}. YouTube changes often{old}. Update yt-dlp with  {UPDATE_HINT}  '
+				'and start video2midi again. If that does not help, save the video with a downloader of your own '
+				'and drop the file in instead'
+			)
 		raise RuntimeError(msg) from e
 	if on_title and isinstance(info, dict) and info.get('title'):
 		on_title(str(info['title']))
@@ -75,6 +112,13 @@ def download(
 		msg = 'the download produced no file'
 		raise RuntimeError(msg)
 	return files[0]
+
+
+class _Silent:
+	def debug(self, _: str) -> None:
+		pass
+
+	info = warning = error = debug
 
 
 def ensure_readable(path: str) -> str:
