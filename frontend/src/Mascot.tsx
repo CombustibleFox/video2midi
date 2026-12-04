@@ -83,84 +83,69 @@ export default function Mascot({ kind, size = 56 }: { kind: "car" | "fish" | "fo
 
 const INK = "#2d2a4a";
 
-/** A grown-up fennec fox heroine: golden fur, giant ears, white-tipped tail, navy leotard with orange chevrons. */
+/** A fennec fox girl in a geometric dress: huge ears, black-tipped tail, triangle bow. */
 function Fennec({ size }: { size: number }) {
-  const fur = "#f2bf4f", light = "#f9dc8c", white = "#fffaf0", navy = "#1f3b4d", orange = "#f07a1a", gold = "#ffc23d", amber = "#e89a1c";
-  const arm = (d: string) => (
-    <>
-      <path d={d} fill="none" stroke={INK} strokeWidth="6.5" strokeLinecap="round" strokeLinejoin="round" />
-      <path d={d} fill="none" stroke={fur} strokeWidth="3.6" strokeLinecap="round" strokeLinejoin="round" />
-    </>
-  );
+  const fur = "#f3d3a0", cream = "#fff4e2", pink = "#f7a8b8", teal = "#1aa39a", coral = "#e85d75", gold = "#ffc23d";
   return (
-    <svg className="mascot" width={size * 1.5} height={size} viewBox="0 0 150 100" role="img" aria-label="A fennec fox heroine in a navy and orange chevron leotard">
-      <ellipse cx="76" cy="97" rx="24" ry="2.8" fill="#000" opacity=".15" />
-      {/* big fluffy tail with a white tip */}
-      <g className="tail" style={{ transformOrigin: "66px 64px" }}>
-        <path d="M67 66 Q48 74 36 86 Q22 91 19 77 Q17 61 29 50 Q30 45 34 46 Q36 43 40 45 Q43 44 43 48 Q45 59 52 61 Q60 62 66 59 Z" fill={fur} stroke={INK} strokeWidth="2.6" strokeLinejoin="round" />
-        <path d="M29 50 Q30 45 34 46 Q36 43 40 45 Q43 44 43 48 Q44 54 46 57 Q34 58 27 68 Q23 59 29 50 Z" fill={white} />
-        <path d="M40 76 Q50 70 60 66" fill="none" stroke={amber} strokeWidth="1.5" strokeLinecap="round" opacity=".7" />
+    <svg className="mascot" width={size * 1.5} height={size} viewBox="0 0 150 100" role="img" aria-label="A fennec fox girl in a geometric dress">
+      <ellipse cx="78" cy="96" rx="30" ry="3.5" fill="#000" opacity=".15" />
+      {/* fluffy tail with a black tip */}
+      <g className="tail" style={{ transformOrigin: "64px 82px" }}>
+        <path d="M66 84 Q40 90 30 74 Q24 62 32 52 Q34 64 46 70 Q58 74 66 76 Z" fill={fur} stroke={INK} strokeWidth="3" strokeLinejoin="round" />
+        <path d="M32 52 Q24 62 30 74 Q31 76 33 78 Q30 66 38 58 Q34 56 32 52 Z" fill="#4a3426" stroke={INK} strokeWidth="2.5" strokeLinejoin="round" />
       </g>
-      {/* long legs with white socks of fur */}
-      <g className="leg" style={{ transformOrigin: "70px 66px" }}>
-        <path d="M61.5 64 Q60 74 66.5 82 L68 92 L73.5 92 L74 82 Q77.5 73 76.5 67 Z" fill={fur} stroke={INK} strokeWidth="2.4" strokeLinejoin="round" />
-        <path d="M66.8 84 L68 92 L73.5 92 L73.9 84 Q70.5 86 66.8 84 Z" fill={white} />
-        <ellipse cx="70.5" cy="94" rx="4.4" ry="2.3" fill={white} stroke={INK} strokeWidth="2.2" />
+      {/* legs and little coral shoes */}
+      <g className="leg" style={{ transformOrigin: "72px 84px" }}>
+        <path d="M69 84 L69 92 L76 92 L76 84 Z" fill={fur} stroke={INK} strokeWidth="2.5" />
+        <path d="M66 92 L77 92 L77 96 L66 96 Z" fill={coral} stroke={INK} strokeWidth="2.5" strokeLinejoin="round" />
       </g>
-      <g className="leg l2" style={{ transformOrigin: "82px 66px" }}>
-        <path d="M90.5 64 Q92 74 85.5 82 L84 92 L78.5 92 L78 82 Q74.5 73 75.5 67 Z" fill={fur} stroke={INK} strokeWidth="2.4" strokeLinejoin="round" />
-        <path d="M85.2 84 L84 92 L78.5 92 L78.1 84 Q81.5 86 85.2 84 Z" fill={white} />
-        <ellipse cx="81.5" cy="94" rx="4.4" ry="2.3" fill={white} stroke={INK} strokeWidth="2.2" />
+      <g className="leg l2" style={{ transformOrigin: "84px 84px" }}>
+        <path d="M80 84 L80 92 L87 92 L87 84 Z" fill={fur} stroke={INK} strokeWidth="2.5" />
+        <path d="M79 92 L90 92 L90 96 L79 96 Z" fill={coral} stroke={INK} strokeWidth="2.5" strokeLinejoin="round" />
       </g>
-      {/* arm resting on her hip (behind the body) */}
-      {arm("M67 45 Q60 50 60.5 56 Q61 60 66 61")}
-      <circle cx="66.5" cy="60.5" r="2.6" fill={white} stroke={INK} strokeWidth="1.8" />
-      {/* hourglass leotard: navy with orange chevrons and gold trim */}
-      <path d="M67 43 Q76 41 85 43 Q88.5 46 87.5 50.5 Q85 53.5 81.5 56.5 Q89.5 60 91 65 L80.5 70 L76 72.5 L71.5 70 L61 65 Q62.5 60 70.5 56.5 Q67 53.5 64.5 50.5 Q63.5 46 67 43 Z"
-        fill={navy} stroke={INK} strokeWidth="2.6" strokeLinejoin="round" />
-      <path d="M67.5 44 L76 53.5 L84.5 44 L86.6 47.5 L76 59 L65.4 47.5 Z" fill={orange} stroke={gold} strokeWidth="1.1" strokeLinejoin="round" />
-      <path d="M70.5 58.5 L76 64.5 L81.5 58.5 L83.4 61.5 L76 68.5 L68.6 61.5 Z" fill={orange} stroke={gold} strokeWidth="1.1" strokeLinejoin="round" />
-      <path d="M61.8 65.3 L71.5 69.6 L76 72 L80.5 69.6 L90.2 65.3" fill="none" stroke={gold} strokeWidth="1.3" strokeLinejoin="round" />
-      {/* orange shoulder panels */}
-      <path d="M67 43 L63.6 47 L65.2 50 L69 45 Z" fill={orange} stroke={INK} strokeWidth="1.3" strokeLinejoin="round" />
-      <path d="M85 43 L88.4 47 L86.8 50 L83 45 Z" fill={orange} stroke={INK} strokeWidth="1.3" strokeLinejoin="round" />
-      {/* waving arm */}
-      <g className="wave" style={{ transformOrigin: "85px 45px" }}>
-        {arm("M85 45 Q94 45 98 39 Q100.5 34 102 30")}
-        <circle cx="102.3" cy="28.3" r="3" fill={white} stroke={INK} strokeWidth="2" />
+      {/* A-line dress: teal, zigzag hem, a row of triangles, a diamond-check bodice */}
+      <path d="M68 62 L88 62 L98 87 L58 87 Z" fill={teal} stroke={INK} strokeWidth="3" strokeLinejoin="round" />
+      <path d="M60 82 L64 78 L68 82 L72 78 L76 82 L80 78 L84 82 L88 78 L92 82 L96 78 L97.4 83.5 L59 83.5 Z" fill={gold} />
+      <path d="M58.6 86 L97.4 86" stroke={INK} strokeWidth="1" opacity=".4" />
+      {[66, 74, 82, 90].map((x, i) => (
+        <path key={x} d={`M${x - 3} 76 L${x} 71 L${x + 3} 76 Z`} fill={i % 2 ? gold : coral} stroke={INK} strokeWidth="1.2" strokeLinejoin="round" />
+      ))}
+      <path d="M78 63 L83 68 L78 73 L73 68 Z" fill={cream} stroke={INK} strokeWidth="1.5" strokeLinejoin="round" />
+      <path d="M78 66 L80 68 L78 70 L76 68 Z" fill={coral} />
+      {/* arms, one waving */}
+      <path d="M69 65 Q62 70 60 76" fill="none" stroke={INK} strokeWidth="7.5" strokeLinecap="round" />
+      <path d="M69 65 Q62 70 60 76" fill="none" stroke={fur} strokeWidth="4.5" strokeLinecap="round" />
+      <g className="wave" style={{ transformOrigin: "87px 65px" }}>
+        <path d="M87 65 Q100 66 108 57" fill="none" stroke={INK} strokeWidth="7.5" strokeLinecap="round" />
+        <path d="M87 65 Q100 66 108 57" fill="none" stroke={fur} strokeWidth="4.5" strokeLinecap="round" />
+        <circle cx="109" cy="55.5" r="4.2" fill={fur} stroke={INK} strokeWidth="2.5" />
       </g>
-      {/* neck, high collar, white chest fluff */}
-      <path d="M73 36 L79 36 L79.5 42 L72.5 42 Z" fill={fur} stroke={INK} strokeWidth="2" />
-      <path d="M71.5 40 L80.5 40 L82 43 L76 45 L70 43 Z" fill={navy} stroke={INK} strokeWidth="1.8" strokeLinejoin="round" />
-      <path d="M73.5 40.2 L75 38 L76 40.2 L77 38 L78.5 40.2 Z" fill={white} />
-      {/* the giant ears, fluffy inside */}
-      <path d="M70 25 Q57 10 44 0 Q44 17 66 33 Z" fill={fur} stroke={INK} strokeWidth="2.6" strokeLinejoin="round" />
-      <path d="M67 26 Q57 15 48 7 Q49 19 64 30 Z" fill="#ffe3c4" />
-      <path d="M50 11 L55 15 M53 19 L58 22" stroke={white} strokeWidth="1.8" strokeLinecap="round" />
-      <path d="M82 25 Q95 10 108 0 Q108 17 86 33 Z" fill={fur} stroke={INK} strokeWidth="2.6" strokeLinejoin="round" />
-      <path d="M85 26 Q95 15 104 7 Q103 19 88 30 Z" fill="#ffe3c4" />
-      <path d="M102 11 L97 15 M99 19 L94 22" stroke={white} strokeWidth="1.8" strokeLinecap="round" />
-      <g transform="translate(76 37) scale(1.3) translate(-76 -37)">
-        {/* head: a slim, grown-up face with cheek fluff and a white muzzle */}
-        <path d="M66 29 Q66 20 76 19.5 Q86 20 86 29 L89 32 L85.5 33 L86.5 35.5 Q82 39.5 76 39.5 Q70 39.5 65.5 35.5 L66.5 33 L63 32 Z" fill={fur} stroke={INK} strokeWidth="1.9" strokeLinejoin="round" />
-        <path d="M70 34 Q73 31.5 76 33 Q79 31.5 82 34 Q80 38.5 76 38.5 Q72 38.5 70 34 Z" fill={white} />
-        {/* messy tufts on top, bangs swept over the forehead */}
-        <path d="M71 20.5 Q71 15.5 74 14 Q73.5 17 75.5 19 Q77 14.5 81 15 Q78.5 17 79.5 20 Z" fill={light} stroke={INK} strokeWidth="1.5" strokeLinejoin="round" />
-        <path d="M66.2 27.5 Q66 20 76 19.6 Q85.5 20 85.8 26 Q83 23.2 80.5 25.2 Q80 22.6 77 24.6 Q75.5 22 72.5 25.4 Q71 23.4 68.5 25.5 Q67.5 26 66.2 27.5 Z" fill={light} stroke={INK} strokeWidth="1.5" strokeLinejoin="round" />
-        {/* amber eyes with lashes */}
-        {[71.6, 80.4].map((x, i) => (
-          <g key={x}>
-            <path d={`M${x - 3} 29.6 Q${x - 2.6} 26.2 ${x} 26.3 Q${x + 2.6} 26.2 ${x + 3} 29.6 Q${x} 32.2 ${x - 3} 29.6 Z`} fill={amber} stroke={INK} strokeWidth="1.1" strokeLinejoin="round" />
-            <ellipse cx={x} cy="29.4" rx="1.25" ry="1.9" fill={INK} />
-            <circle cx={x + 0.8} cy="28.2" r=".75" fill="#fff" />
-            <path d={i ? `M${x + 2.8} 28.2 L${x + 4.4} 26.8` : `M${x - 2.8} 28.2 L${x - 4.4} 26.8`} stroke={INK} strokeWidth="1.1" strokeLinecap="round" />
-          </g>
-        ))}
-        <ellipse cx="76" cy="33.6" rx="1.4" ry="1" fill={INK} />
-        <path d="M74 35.7 Q76 37.4 78 35.7" fill="none" stroke={INK} strokeWidth="1" strokeLinecap="round" />
-        <ellipse cx="69.2" cy="33.4" rx="1.8" ry="1.1" fill={orange} opacity=".35" />
-        <ellipse cx="82.8" cy="33.4" rx="1.8" ry="1.1" fill={orange} opacity=".35" />
-      </g>
+      {/* triangle collar */}
+      <path d="M69 61 L87 61 L78 67 Z" fill={gold} stroke={INK} strokeWidth="2" strokeLinejoin="round" />
+      {/* the famous ears */}
+      <path d="M66 36 Q44 14 24 3 Q26 26 52 50 Z" fill={fur} stroke={INK} strokeWidth="3" strokeLinejoin="round" />
+      <path d="M62 37 Q46 21 31 12 Q33 28 52 45 Z" fill={pink} />
+      <path d="M90 36 Q112 14 132 3 Q130 26 104 50 Z" fill={fur} stroke={INK} strokeWidth="3" strokeLinejoin="round" />
+      <path d="M94 37 Q110 21 125 12 Q123 28 104 45 Z" fill={pink} />
+      {/* head with cheek fluff */}
+      <path d="M56 46 Q55 28 78 26 Q101 28 100 46 L104 50 L99 52 L100 56 Q92 64 78 64 Q64 64 56 56 L57 52 L52 50 Z" fill={fur} stroke={INK} strokeWidth="3" strokeLinejoin="round" />
+      <path d="M64 52 Q70 46 78 50 Q86 46 92 52 Q88 61 78 61 Q68 61 64 52 Z" fill={cream} />
+      {/* big eyes with lashes */}
+      {[68, 88].map((x, i) => (
+        <g key={x}>
+          <ellipse cx={x} cy="44" rx="4.6" ry="5.6" fill={INK} />
+          <circle cx={x + 1.4} cy="42" r="1.8" fill="#fff" />
+          <circle cx={x - 1.4} cy="46.5" r=".9" fill="#fff" />
+          <path d={i ? `M${x + 4} 40.5 L${x + 7} 38.5` : `M${x - 4} 40.5 L${x - 7} 38.5`} stroke={INK} strokeWidth="1.8" strokeLinecap="round" />
+        </g>
+      ))}
+      <ellipse cx="78" cy="51" rx="2.6" ry="1.9" fill={INK} />
+      <path d="M74.5 54 Q76.5 56.5 78 54.5 Q79.5 56.5 81.5 54" fill="none" stroke={INK} strokeWidth="1.6" strokeLinecap="round" />
+      <ellipse cx="62" cy="52" rx="3.6" ry="2.2" fill={coral} opacity=".45" />
+      <ellipse cx="94" cy="52" rx="3.6" ry="2.2" fill={coral} opacity=".45" />
+      {/* triangle bow */}
+      <path d="M90 26 L90 37 L96.5 31.5 Z M103 26 L103 37 L96.5 31.5 Z" fill={coral} stroke={INK} strokeWidth="2" strokeLinejoin="round" />
+      <path d="M96.5 28.5 L99 31.5 L96.5 34.5 L94 31.5 Z" fill={gold} stroke={INK} strokeWidth="1.5" strokeLinejoin="round" />
     </svg>
   );
 }
