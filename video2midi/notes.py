@@ -20,6 +20,7 @@ if TYPE_CHECKING:
 
 	from .bars import BarBand
 	from .keyboard import Keyboard
+	from .preview import LivePreview
 	from .video import Video
 
 
@@ -53,14 +54,17 @@ def extract(
 	end: float | None = None,
 	progress: Callable[[float], None] | None = None,
 	band: BarBand | None = None,
+	live: LivePreview | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
 	"""Decode the video and return (times, BGR colour of each key per frame). `band`, if given,
-	also samples the falling bars above the keys."""
+	also samples the falling bars above the keys; `live` is kept up to date with what was read."""
 	times, colors = [], []
 	total = ((end if end is not None else video.duration) - start) or 1
 	for i, (t, frame) in enumerate(video.frames(start, end)):
 		times.append(t)
 		colors.append(kb.colors(frame))
+		if live is not None:
+			live.add(t, colors[-1], frame)
 		if band is not None:
 			band.add(frame)
 		if progress and i % 50 == 0:

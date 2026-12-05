@@ -176,6 +176,15 @@ button.link { background: none; border: 0; padding: 0; color: var(--accent); tex
 .rider .mascot { animation: bounce .7s ease-in-out infinite; }
 .stages { display: flex; flex-wrap: wrap; gap: 6px 14px; list-style: none; padding: 0; margin: 0; color: var(--muted); font-size: 13px; }
 .stages .now { color: var(--text); font-weight: 700; } .stages .done { color: var(--ok); }
+.live { display: flex; flex-direction: column; gap: 8px; }
+.live-view { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); gap: 10px; }
+@media (max-width: 760px) { .live-view { grid-template-columns: 1fr; } }
+.live-frame { display: grid; place-items: center; height: 240px; background: #000; border-radius: calc(var(--radius) - 2px); overflow: hidden;
+  border: var(--border-w) solid var(--card-border); }
+.live-frame img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.live-roll { width: 100%; display: block; background: var(--roll-a); border-radius: calc(var(--radius) - 2px); border: var(--border-w) solid var(--card-border); }
+.live-stats b { color: var(--text); }
+.live-note { display: block; margin-top: 2px; opacity: .8; }
 
 /* ---------- Detection step ---------- */
 .facts { display: flex; flex-wrap: wrap; gap: 8px; list-style: none; padding: 0; margin: 0; }

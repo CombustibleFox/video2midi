@@ -14,6 +14,7 @@ from .debug import draw_keyboard, draw_piano_roll
 from .keyboard import Keyboard, KeyboardNotFoundError, find_keyboard
 from .midi import write_midi
 from .notes import Note, Settings, detect, extract
+from .preview import LivePreview
 from .tempo import TempoMap, timing
 from .video import Video
 
@@ -113,8 +114,10 @@ def convert(
 	log: Callable[[str], None] = print,
 	progress: Callable[[float], None] | None = None,
 	keyboard: tuple[Keyboard, np.ndarray] | None = None,
+	live: LivePreview | None = None,
 ) -> Result:
-	"""Convert one video. `keyboard` reuses an earlier `locate_keyboard` result."""
+	"""Convert one video. `keyboard` reuses an earlier `locate_keyboard` result; `live` is kept up to
+	date with the notes found so far while the video is read."""
 	options = options or Options()
 	with Video(path) as video:
 		log(f'{os.path.basename(path)}: {video.width}x{video.height}, {video.fps:.2f} fps, {video.duration:.1f} s')
@@ -129,11 +132,15 @@ def convert(
 		if options.debug_dir:
 			os.makedirs(options.debug_dir, exist_ok=True)
 			cv2.imwrite(os.path.join(options.debug_dir, 'keyboard.png'), draw_keyboard(image, kb))
+		end = min(options.end, video.duration) if options.end is not None else video.duration
 		band = None
 		if options.settings.follow_bars:
-			span = (options.end if options.end is not None else video.duration) - options.start
-			band = BarBand(kb, int(span * video.fps))
-		times, colors = extract(video, kb, options.start, options.end, progress, band)
+			band = BarBand(kb, int((end - options.start) * video.fps))
+		if live is not None:
+			live.begin(kb, image, options.start, end, options.settings)
+		times, colors = extract(video, kb, options.start, options.end, progress, band, live)
+		if live is not None:
+			live.finish()
 
 	info: dict = {}
 	notes = detect(times, colors, kb, options.settings, info)

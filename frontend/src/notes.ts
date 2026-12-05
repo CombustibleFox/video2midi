@@ -14,4 +14,7 @@ export function lastMidi(first: number, whiteKeys: number): number {
   return pitch;
 }
 
-export const fmtTime = (s: number) => `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, "0")}`;
+export const fmtTime = (s: number) => {
+  const t = Math.round(s * 10) / 10; // so 59.97 reads 1:00.0, not 0:60.0
+  return `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStart(4, "0")}`;
+};

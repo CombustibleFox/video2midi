@@ -395,7 +395,7 @@ def follow_bars(
 				# moment after its bar has passed is dropped.
 				host = next((m for m in key_out if m.start + 0.5 * dt < n.start < m.end - 0.5 * dt), None)
 				glow = any(abs(n.start - e) <= MATCH * dt for _, e in mine) and not any(
-					s < n.end and e > n.start for s, e in mine
+					s < n.end - 0.5 * dt and e > n.start + 0.5 * dt for s, e in mine
 				)
 				if host is not None:
 					key_out.append(replace(n, end=host.end))

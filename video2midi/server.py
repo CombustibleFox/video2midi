@@ -50,6 +50,7 @@ from .media import (
 )
 from .midi import write_midi
 from .notes import Settings
+from .preview import LivePreview
 from .tempo import GRIDS
 from .video import Video
 
@@ -109,6 +110,7 @@ class Job:
 	keyboard_error: str = ''
 	rows: tuple[int, int] | None = None  # band the user marked
 	result: Result | None = None
+	live: LivePreview | None = None  # the last conversion's preview: what it had read so far
 	names: list[str] = field(default_factory=list)
 	log: list[str] = field(default_factory=list)
 	cancel: threading.Event = field(default_factory=threading.Event)
@@ -249,15 +251,31 @@ def convert_job(job: Job, options: Options) -> None:
 
 	try:
 		assert job.keyboard is not None and job.image is not None
-		result = convert(job.video, output, options, log=job.log.append, progress=progress, keyboard=(job.keyboard, job.image))
+		result = convert(
+			job.video,
+			output,
+			options,
+			log=job.log.append,
+			progress=progress,
+			keyboard=(job.keyboard, job.image),
+			live=job.live,
+		)
 	except Cancelled:
+		if job.live is not None:
+			job.live.release()
 		job.update(status='ready', progress=0.0, message='Cancelled')
 		return
 	except Exception as e:
+		if job.live is not None:
+			job.live.release()
 		job.update(status='error', error=_sentence(e), message='Failed')
 		return
 	job.update(
-		result=result, names=track_names(result.notes), status='done', progress=1.0, message=f'{len(result.notes)} notes'
+		result=result,
+		names=track_names(result.notes),
+		status='done',
+		progress=1.0,
+		message=f'{len(result.notes)} notes',
 	)
 
 
@@ -445,6 +463,8 @@ ROUTES: list[tuple[str, re.Pattern, str]] = [
 		('GET', r'/api/jobs/(\w{32})/image\.png', 'image'),
 		('POST', r'/api/jobs/(\w{32})/convert', 'convert'),
 		('POST', r'/api/jobs/(\w{32})/cancel', 'cancel'),
+		('GET', r'/api/jobs/(\w{32})/live', 'live'),
+		('GET', r'/api/jobs/(\w{32})/live\.jpg', 'live_frame'),
 		('GET', r'/api/jobs/(\w{32})/result', 'result'),
 		('GET', r'/api/jobs/(\w{32})/midi', 'midi'),
 		('GET', r'/api/jobs/(\w{32})/frame', 'frame'),
@@ -670,7 +690,7 @@ class Handler(BaseHTTPRequestHandler):
 		if job.keyboard is None or job.image is None:
 			raise ApiError(409, 'Find the keyboard first.')
 		options = parse_options(self._body(), job)
-		job.update(status='reading', progress=0.0, message='Reading the keys in every frame', error='')
+		job.update(status='reading', progress=0.0, message='Reading the keys in every frame', error='', live=LivePreview())
 		_background(convert_job, job, options)
 		self._json(job.snapshot())
 
@@ -678,6 +698,26 @@ class Handler(BaseHTTPRequestHandler):
 		job = self._job(jid)
 		job.cancel.set()
 		self._json(job.snapshot())
+
+	def api_live(self, jid: str) -> None:
+		"""The conversion so far. Notes come only when they changed since version ?v=.
+
+		Notes are [pitch, start, end, colour as seen, still held] with times in seconds of the video.
+		"""
+		live = self._job(jid).live
+		if live is None:
+			raise ApiError(409, 'Nothing is being converted.')
+		state = live.state()
+		if self.query.get('v') != str(state['version']):
+			state['notes'] = live.notes()
+		self._json(state)
+
+	def api_live_frame(self, jid: str) -> None:
+		live = self._job(jid).live
+		data = live.jpeg() if live is not None else None
+		if data is None:
+			raise ApiError(409, 'No frame has been read yet.')
+		self._send(data, 'image/jpeg')
 
 	def api_result(self, jid: str) -> None:
 		job = self._job(jid)

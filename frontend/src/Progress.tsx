@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { cancelJob, JobState } from "./api";
+import LivePreview from "./LivePreview";
 import Mascot from "./Mascot";
+import { useStored } from "./storage";
 import type { ThemeInfo } from "./themes";
 import { refreshJob } from "./useJob";
 
@@ -21,6 +23,7 @@ const TITLES: Record<string, string> = {
 
 export default function Progress({ job, theme, isLink }: { job: JobState | null; theme: ThemeInfo; isLink: boolean }) {
   const [cancelling, setCancelling] = useState(false);
+  const [pref, setPref] = useStored("v2m.livePreview", { on: true });
   const pct = Math.round((job?.progress ?? 0) * 100);
   const status = job?.status ?? "queued";
   const stages = isLink ? STAGES : STAGES.slice(1);
@@ -46,10 +49,16 @@ export default function Progress({ job, theme, isLink }: { job: JobState | null;
           <li key={s} className={i < at ? "done" : i === at ? "now" : ""}>{i < at ? "✓ " : ""}{label}</li>
         ))}
       </ul>
-      {status === "reading" && (
-        <div className="row">
-          <button type="button" onClick={cancel} disabled={cancelling}>{cancelling ? "Stopping…" : "Cancel"}</button>
-        </div>
+      {(status === "reading" || status === "detecting") && job && (
+        <>
+          <div className="row">
+            {status === "reading" && <button type="button" onClick={cancel} disabled={cancelling}>{cancelling ? "Stopping…" : "Cancel"}</button>}
+            <label className="inline" title="Watch the video being read and the notes being found">
+              <input type="checkbox" checked={pref.on} onChange={(e) => setPref({ on: e.target.checked })} /> Live preview
+            </label>
+          </div>
+          {pref.on && <LivePreview jobId={job.id} />}
+        </>
       )}
     </div>
   );

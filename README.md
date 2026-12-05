@@ -49,6 +49,11 @@ it in your browser. Videos stay on your computer.
    where it is. If the notes come out an octave off, use the *Octave* buttons. *Timing*
    chooses between *Exact timing* (notes keep the times they were played at) and snapping
    to 1/32, 1/16 or 1/8 notes for tidy sheet music.
+   While the video converts, a **live preview** shows the frame being read (keys seen lit are
+   outlined) next to a scrolling piano roll of the notes found so far, in the colours of the
+   video, with how fast it is reading and roughly how long is left. It is a quick first
+   pass; the finished notes are worked out once the whole video is read. Untick *Live
+   preview* to hide it.
 3. **Result.** A piano roll with playback (Space plays and pauses, ←/→ skip 2 seconds),
    beat and bar lines from the tempo written to the file, a button per track to hear it on
    its own, and downloads of the whole MIDI file or of a single track. Files are named
