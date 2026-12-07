@@ -12,7 +12,7 @@ import numpy as np
 from synth import Scene, random_notes
 from test_video2midi import assert_matches, in_video, run
 
-from video2midi.bars import _chords_together, fall_speed
+from video2midi.bars import _chords_together, _rolled, fall_speed
 from video2midi.convert import Options
 from video2midi.notes import Note, Settings
 
@@ -122,3 +122,15 @@ def test_chord_spread_by_its_bars_starts_together() -> None:
 	_chords_together(chord + run, dt)
 	assert len({n.start for n in chord}) == 1
 	assert len({n.start for n in run}) == 4
+
+
+def test_a_rolled_chord_is_told_from_one_lit_unevenly() -> None:
+	dt = 1 / 30
+	# keys light one after another and the bars agree: a roll, each note keeps its own start
+	d, f, a = Note(74, 1.0, 2.0), Note(77, 1.0 + 1.6 * dt, 2.0), Note(81, 1.0 + 2.4 * dt, 2.0)
+	assert _rolled({1.0: [d], 1.0 + 2 * dt: [f, a]}, [], dt) == {id(d), id(f), id(a)}
+	# a key lights a frame late but its bar is not: one chord, lit unevenly
+	c, e, g = Note(60, 3.0 + 1.1 * dt, 4.0), Note(64, 3.0, 4.0), Note(67, 3.0, 4.0)
+	assert not _rolled({3.0: [c], 3.0 + dt: [e, g]}, [], dt)
+	# keys lit on the same frame are not a roll, however their bars start
+	assert not _rolled({5.0: [Note(60, 5.0, 6.0), Note(64, 5.0 + 2 * dt, 6.0)]}, [], dt)

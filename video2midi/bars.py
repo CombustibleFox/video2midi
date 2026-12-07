@@ -56,6 +56,8 @@ LABEL_SHARE = 0.5  # of the bars that show it
 LABEL_AFTER = 4  # frames of even colour a bar must go on with after its name to be learnt from
 CHORD = 1.0  # frames apart the notes of one chord may seem to start
 HELD = 1.0  # frames they must all sound together after the last one starts
+ROLL = 3.0  # frames after a bar starts that bars starting later, still held with it, may be a rolled chord
+ROLL_SPREAD = 1.3  # frames from the first bar to the last of a rolled chord at least
 LAGS = 1.5  # frames a key light may lag the bar of a note struck with it
 TRUST = 0.6  # share of notes the bars must agree with before they are used
 
@@ -361,6 +363,42 @@ def _no_echo_seams(bars: list[list[tuple[float, float]]]) -> list[list[tuple[flo
 	return out
 
 
+def _rolled(struck: dict[float, list[Note]], untimed: list[Note], dt: float) -> set[int]:
+	"""Ids of the notes of rolled chords: keys that light up one after another, a frame or more
+	apart, are held together after the last one, and whose bars say so too (the first key's bar is
+	the first, the last bar comes well over a frame later). Their bars time each note on its own,
+	finer than the key lights can, so they are not started together. A chord struck at once can
+	light up a frame unevenly as well, but then its bars do not follow the key lights."""
+	# (key-light start, note) in the order the bars start
+	lights = sorted(
+		[(t, m) for t, chord in struck.items() for m in chord] + [(m.start, m) for m in untimed], key=lambda x: x[1].start
+	)
+	rolled: set[int] = set()
+	i = 0
+	while i < len(lights):
+		group = [lights[i]]
+		for x in lights[i + 1 :]:
+			if x[1].start - group[0][1].start > ROLL * dt:
+				break
+			if x[1].pitch not in {g[1].pitch for g in group}:
+				group.append(x)
+		keys = [g[0] for g in group]
+		starts = [g[1].start for g in group]
+		if (
+			len(group) > 1
+			and max(keys) - min(keys) >= 0.5 * dt
+			and min(g[1].end for g in group) >= max(starts) + HELD * dt
+			# the bars agree: the key that lit first has the first bar, the last a good while later
+			and keys[0] - min(keys) < 0.5 * dt
+			and max(starts) - starts[0] >= ROLL_SPREAD * dt
+		):
+			rolled.update(id(g[1]) for g in group)
+			i += len(group)
+		else:
+			i += 1
+	return rolled
+
+
 def _chords_together(notes: list[Note], dt: float) -> None:
 	"""Start together, in place, the notes struck as one chord that start up to CHORD frames apart."""
 	order = sorted(notes, key=lambda n: n.start)
@@ -592,9 +630,10 @@ def follow_bars(
 		out += key_out
 	# Keys that lit up on the same frame were struck together (a chord): their bars can seem to
 	# start a little apart (sparks, a neighbour's bar, a key lit just before), so they all start
-	# where most of their bars do.
+	# where most of their bars do. A rolled chord keeps the starts its bars give each note.
+	rolled = _rolled(struck, untimed, dt)
 	for chord in struck.values():
-		if len(chord) > 1:
+		if len(chord) > 1 and not rolled.intersection(map(id, chord)):
 			at = float(np.median([m.start for m in chord]))
 			for m in chord:
 				m.start = at
@@ -603,6 +642,8 @@ def follow_bars(
 	# late, as key lights are) is part of that chord.
 	timed_starts = np.sort([m.start for chord in struck.values() for m in chord])
 	for m in untimed:
+		if id(m) in rolled:
+			continue
 		near = timed_starts[
 			np.searchsorted(timed_starts, m.start - LAGS * dt) : np.searchsorted(timed_starts, m.start + 0.25 * dt)
 		]
@@ -612,7 +653,7 @@ def follow_bars(
 	# What is left: notes a little under a frame apart that all sound on together for a while after
 	# the last of them starts, on different keys, are one chord the bars spread a little. (A quick
 	# run goes on from one key to the next and is not held like that.)
-	_chords_together(out, dt)
+	_chords_together([n for n in out if id(n) not in rolled], dt)
 	shown = sum(1 for n in notes if n.end - n.start >= 2 * dt)
 	if matched < TRUST * max(shown, 1):
 		info['bars'] = f'not used (bars agree with only {matched} of {len(notes)} notes)'
