@@ -15,6 +15,7 @@ from .keyboard import Keyboard, KeyboardNotFoundError, find_keyboard
 from .midi import write_midi
 from .notes import Note, Settings, detect, extract
 from .preview import LivePreview
+from .spots import Spot, find_spots
 from .tempo import TempoMap, timing
 from .video import Video
 
@@ -44,6 +45,7 @@ class Result:
 	duration: float = 0.0  # of the part of the video read
 	tempo: TempoMap = field(default_factory=lambda: TempoMap.constant(120.0))
 	offset: float = 0.0  # video time of the file's time 0
+	spots: list[Spot] = field(default_factory=list)  # what the video cannot settle (see spots.py)
 
 
 class Cancelled(Exception):
@@ -121,6 +123,7 @@ def convert(
 	options = options or Options()
 	with Video(path) as video:
 		log(f'{os.path.basename(path)}: {video.width}x{video.height}, {video.fps:.2f} fps, {video.duration:.1f} s')
+		fps = video.fps
 		kb, image = keyboard or locate_keyboard(video, options)
 		kb = kb.shifted(options.octave_shift)
 		blacks = sum(k.black for k in kb.keys)
@@ -147,6 +150,7 @@ def convert(
 	if band is not None:
 		notes = follow_bars(notes, band, times, kb, info)
 	notes, tempo, offset = timing(notes, options.bpm, options.tempo_changes, options.grid, options.trim)
+	spots = find_spots(notes, fps) if options.grid == 'off' else []
 	names = track_names(notes)
 	write_midi(output, notes, tempo, track_names=names)
 
@@ -162,6 +166,8 @@ def convert(
 	)
 	if 'bars' in info:
 		log(f'falling bars: {info["bars"]}')
+	if spots:
+		log(f'{len(spots)} chords whose notes start a little apart in the video: check them in the browser window')
 	if info.get('skipped_frames'):
 		log(f'skipped {info["skipped_frames"]} frames where the whole keyboard changed (cuts, fades)')
 	if options.debug_dir and notes:
@@ -171,4 +177,4 @@ def convert(
 		with open(os.path.join(options.debug_dir, 'info.txt'), 'w', encoding='utf-8') as f:
 			for k, v in info.items():
 				f.write(f'{k}: {v}\n')
-	return Result(notes, kb, info, float(times[-1]) if len(times) else 0.0, tempo, offset)
+	return Result(notes, kb, info, float(times[-1]) if len(times) else 0.0, tempo, offset, spots)

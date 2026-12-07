@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getResult, midiUrl, Result } from "./api";
 import ClipDownload from "./ClipDownload";
 import PianoRoll from "./PianoRoll";
+import SpotsPanel from "./SpotsPanel";
 import { Player } from "./player";
 import { fmtTime } from "./notes";
 import { useStored } from "./storage";
@@ -193,6 +194,8 @@ export default function ResultView({ jobId, themeId, onAdjust, onReset }: Props)
       ) : (
         <p className="notice err">No notes were found. Go back and check the keyboard, or raise the sensitivity under More options.</p>
       )}
+
+      <SpotsPanel jobId={jobId} res={res} onResult={setRes} onSeek={seek} />
 
       <div className="row">
         <button onClick={onAdjust}>Adjust and convert again</button>

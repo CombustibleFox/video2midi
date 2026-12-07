@@ -51,6 +51,7 @@ from .media import (
 from .midi import write_midi
 from .notes import Settings
 from .preview import LivePreview
+from .spots import choose
 from .tempo import GRIDS
 from .video import Video
 
@@ -405,6 +406,7 @@ def result_json(job: Job) -> dict:
 			'map': tm.to_list(),
 			'bars': tm.bars_list(),
 		},
+		'spots': [sp.to_json(i, off) for i, sp in enumerate(result.spots)],
 		'info': result.info,
 		'log': [line.replace(job.dir + os.sep, '') for line in job.log],
 	}
@@ -467,6 +469,7 @@ ROUTES: list[tuple[str, re.Pattern, str]] = [
 		('GET', r'/api/jobs/(\w{32})/live\.jpg', 'live_frame'),
 		('GET', r'/api/jobs/(\w{32})/result', 'result'),
 		('GET', r'/api/jobs/(\w{32})/midi', 'midi'),
+		('POST', r'/api/jobs/(\w{32})/spots', 'spot'),
 		('GET', r'/api/jobs/(\w{32})/frame', 'frame'),
 		('GET', r'/api/jobs/(\w{32})/clip', 'clip'),
 	]
@@ -723,6 +726,25 @@ class Handler(BaseHTTPRequestHandler):
 		job = self._job(jid)
 		if job.result is None or job.status != 'done':
 			raise ApiError(409, 'There is no result yet.')
+		self._json(result_json(job))
+
+	def api_spot(self, jid: str) -> None:
+		"""Settle a spot the video could not: {"id": N, "choice": "apart" | "together"}. The MIDI
+		file is written again; answers with the result."""
+		job = self._job(jid)
+		if job.result is None or job.status != 'done':
+			raise ApiError(409, 'There is no result yet.')
+		body = self._body()
+		spots = job.result.spots
+		index = body.get('id')
+		if not isinstance(index, int) or not 0 <= index < len(spots):
+			raise ApiError(422, 'There is no such spot.')
+		try:
+			choose(spots[index], str(body.get('choice')))
+		except ValueError as e:
+			raise ApiError(422, _sentence(e)) from e
+		job.result.notes.sort(key=lambda n: (n.start, n.pitch))
+		write_midi(os.path.join(job.dir, 'output.mid'), job.result.notes, job.result.tempo, track_names=job.names)
 		self._json(result_json(job))
 
 	def api_midi(self, jid: str) -> None:
