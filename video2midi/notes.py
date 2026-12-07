@@ -189,7 +189,12 @@ def _hand_groups(hue: np.ndarray, chroma: np.ndarray, pressed: np.ndarray, black
 			black_map.append(len(merged) - 1)
 	grey = len(merged)
 	groups = np.full(hue.shape, grey)
-	for cls, cs, mapping in ((False, white_c, list(range(len(white_c)))), (True, black_c, black_map)):
+	# A hand that seldom plays black keys may have too few lit black-key samples to form a group of
+	# its own; its black keys still take the white-key colour they are close to.
+	extra = [i for i, c in enumerate(white_c) if i not in black_map and (not len(black_c) or _circ(black_c, c).min() > 60)]
+	black_cs = np.array([*black_c, *(white_c[i] for i in extra)])
+	black_map = [*black_map, *extra]
+	for cls, cs, mapping in ((False, white_c, list(range(len(white_c)))), (True, black_cs, black_map)):
 		idx = black == cls
 		if len(cs) and idx.any():
 			nearest = np.argmin(_circ(hue[:, idx, None], cs), axis=-1)

@@ -16,7 +16,7 @@ from video2midi import Options, Settings, convert
 from video2midi.cli import main, parse_time
 from video2midi.keyboard import note_name, parse_note
 from video2midi.midi import read_midi, write_midi
-from video2midi.notes import Note
+from video2midi.notes import Note, _hand_groups
 
 
 def run(scene: Scene, tmp_path, options: Options | None = None):
@@ -210,3 +210,13 @@ def test_gui_finds_keyboard_and_converts(tmp_path) -> None:
 		assert os.path.exists(tmp_path / 'clip.mid')
 	finally:
 		root.destroy()
+
+
+def test_a_black_key_seldom_lit_by_one_hand_still_gets_that_hand() -> None:
+	# White keys: both hands often (green 140, blue 280). Black keys: green often, blue only once,
+	# too seldom for a blue black-key group of its own.
+	black = np.array([False, False, True, True])
+	hue = np.array([[140, 280, 148, 148]] * 50 + [[140, 280, 148, 279]], float)
+	chroma = np.full(hue.shape, 50.0)
+	groups = _hand_groups(hue, chroma, np.ones(hue.shape, bool), black, 30.0)
+	assert groups[-1, 3] == groups[0, 1] != groups[0, 0] == groups[0, 2]
