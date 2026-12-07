@@ -48,6 +48,9 @@ def test_settling_a_spot_in_the_browser_window(server, tmp_path) -> None:  # noq
 	spot = res['spots'][0]
 	assert sorted(spot['pitches']) == [41, 45, 48] and spot['choice'] == 'apart'
 
+	status, png = call(server, 'GET', f'/api/jobs/{jid}/spots/0.png')
+	assert status == 200 and png[:8] == b'\x89PNG\r\n\x1a\n'
+	assert call(server, 'GET', f'/api/jobs/{jid}/spots/5.png')[0] == 404
 	assert call(server, 'POST', f'/api/jobs/{jid}/spots', {'id': 5, 'choice': 'together'})[0] == 422
 	assert call(server, 'POST', f'/api/jobs/{jid}/spots', {'id': 0, 'choice': 'maybe'})[0] == 422
 	status, res = call(server, 'POST', f'/api/jobs/{jid}/spots', {'id': 0, 'choice': 'together'})

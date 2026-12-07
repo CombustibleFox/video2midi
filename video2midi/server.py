@@ -51,7 +51,7 @@ from .media import (
 from .midi import write_midi
 from .notes import Settings
 from .preview import LivePreview
-from .spots import choose
+from .spots import choose, picture
 from .tempo import GRIDS
 from .video import Video
 
@@ -470,6 +470,7 @@ ROUTES: list[tuple[str, re.Pattern, str]] = [
 		('GET', r'/api/jobs/(\w{32})/result', 'result'),
 		('GET', r'/api/jobs/(\w{32})/midi', 'midi'),
 		('POST', r'/api/jobs/(\w{32})/spots', 'spot'),
+		('GET', r'/api/jobs/(\w{32})/spots/(\d+)\.png', 'spot_picture'),
 		('GET', r'/api/jobs/(\w{32})/frame', 'frame'),
 		('GET', r'/api/jobs/(\w{32})/clip', 'clip'),
 	]
@@ -746,6 +747,21 @@ class Handler(BaseHTTPRequestHandler):
 		job.result.notes.sort(key=lambda n: (n.start, n.pitch))
 		write_midi(os.path.join(job.dir, 'output.mid'), job.result.notes, job.result.tempo, track_names=job.names)
 		self._json(result_json(job))
+
+	def api_spot_picture(self, jid: str, index: str) -> None:
+		"""The video frames around a spot, cut to its keys (see spots.picture)."""
+		job = self._job(jid)
+		if job.result is None or not job.video or not os.path.exists(job.video):
+			raise ApiError(409, 'There is no result yet.')
+		spots = job.result.spots
+		i = int(index)
+		if not 0 <= i < len(spots):
+			raise ApiError(404, 'There is no such spot.')
+		try:
+			png = picture(job.video, spots[i], job.result.keyboard, job.result.offset)
+		except ValueError as e:
+			raise ApiError(422, _sentence(e)) from e
+		self._send(png, 'image/png')
 
 	def api_midi(self, jid: str) -> None:
 		"""The MIDI file: every track, or ?track=N for one track on its own."""

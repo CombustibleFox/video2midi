@@ -310,6 +310,7 @@ input.note-input { width: 64px; padding: 5px 8px; }
 .spot .seg-item { display: inline-flex; align-items: center; gap: 2px; }
 button.link { background: none; border: 0; padding: 0; color: var(--accent); text-decoration: underline; cursor: pointer; font: inherit; }
 button.icon { padding: 2px 8px; min-width: 0; }
-.spot-frames { display: flex; gap: 10px; margin-top: 8px; flex-wrap: wrap; }
-.spot-frames figure { margin: 0; flex: 1 1 260px; }
-.spot-frames img { width: 100%; border-radius: calc(var(--radius) / 2); display: block; }
+.frames-btn { padding: 4px 12px; font-size: 13px; font-weight: 600; }
+.frames-btn::before { content: "\25B8"; display: inline-block; margin-right: 6px; transition: transform .15s; }
+.frames-btn.on::before { transform: rotate(90deg); }
+.spot-picture { display: block; max-width: 100%; margin-top: 8px; border-radius: calc(var(--radius) / 2); }

@@ -206,6 +206,8 @@ export const imageUrl = (id: string, version: number) => `api/jobs/${id}/image.p
 export const midiUrl = (id: string, track: number | "all" = "all") => `api/jobs/${id}/midi?track=${track}`;
 export const clipUrl = (id: string, start: number, duration: number) => `api/jobs/${id}/clip?start=${start}&duration=${duration}`;
 export const frameUrl = (id: string, t: number) => `api/jobs/${id}/frame?t=${t}`;
+/** The video frames around a spot, cut to its keys; `t` (its video time) only tells pictures of different results apart. */
+export const spotPictureUrl = (id: string, spot: number, t: number) => `api/jobs/${id}/spots/${spot}.png?t=${t}`;
 
 /** Download a file from the server and hand it to the browser as a save-as. */
 export async function downloadFile(url: string, filename: string): Promise<void> {
