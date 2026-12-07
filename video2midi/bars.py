@@ -53,6 +53,7 @@ LABEL_SPAN = 6  # frames after a bar's start searched for a printed note name
 LABEL_DIP = 0.92  # of the bar's colour, where the name is
 LABEL_SHARE = 0.5  # of the bars that show it
 LABEL_AFTER = 4  # frames of even colour a bar must go on with after its name to be learnt from
+LAGS = 1.5  # frames a key light may lag the bar of a note struck with it
 TRUST = 0.6  # share of notes the bars must agree with before they are used
 
 
@@ -452,6 +453,8 @@ def follow_bars(
 	found: list[tuple[int, float, float]] = []
 	matched = split = moved = dropped = 0
 	claimed: dict[int, dict[int, list[tuple[float, float]]]] = {}
+	untimed: list[Note] = []  # notes kept as the key lights show them
+	struck: dict[float, list[Note]] = {}  # the first bar's note of every note timed by its bars, by key-light start
 	for p, ns in by_pitch.items():
 		mine = timed[p]
 		# every bar goes to one note: the one lit when it arrived that started nearest to it
@@ -524,10 +527,12 @@ def follow_bars(
 				elif glow:
 					dropped += 1
 				else:
-					key_out.append(n)
+					key_out.append(replace(n))
+					untimed.append(key_out[-1])
 				continue
 			if abs(mine_here[0][0] - n.start) > MATCH * dt:
-				key_out.append(n)
+				key_out.append(replace(n))
+				untimed.append(key_out[-1])
 				continue
 			# A stroke the bars show right as the key goes dark is sparks over the bar's end: the key
 			# would have stayed lit for it.
@@ -548,7 +553,28 @@ def follow_bars(
 				if j == len(mine_here) - 1 and abs(end - n.end) > 0.5 * dt:
 					moved += 1
 				key_out.append(replace(n, start=s, end=max(end, s + dt / 2)))
+				if j == 0:
+					struck.setdefault(n.start, []).append(key_out[-1])
 		out += key_out
+	# Keys that lit up on the same frame were struck together (a chord): their bars can seem to
+	# start a little apart (sparks, a neighbour's bar, a key lit just before), so they all start
+	# where most of their bars do.
+	for chord in struck.values():
+		if len(chord) > 1:
+			at = float(np.median([m.start for m in chord]))
+			for m in chord:
+				m.start = at
+				m.end = max(m.end, at + dt / 2)
+	# A note the bars could not time that lit up with a chord they did (its key light up to a frame
+	# late, as key lights are) is part of that chord.
+	timed_starts = np.sort([m.start for chord in struck.values() for m in chord])
+	for m in untimed:
+		near = timed_starts[
+			np.searchsorted(timed_starts, m.start - LAGS * dt) : np.searchsorted(timed_starts, m.start + 0.25 * dt)
+		]
+		if len(near):
+			m.start = float(np.median(near))
+			m.end = max(m.end, m.start + dt / 2)
 	shown = sum(1 for n in notes if n.end - n.start >= 2 * dt)
 	if matched < TRUST * max(shown, 1):
 		info['bars'] = f'not used (bars agree with only {matched} of {len(notes)} notes)'
