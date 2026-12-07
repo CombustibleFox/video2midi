@@ -8,9 +8,11 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import numpy as np
 from synth import Scene, random_notes
 from test_video2midi import assert_matches, in_video, run
 
+from video2midi.bars import fall_speed
 from video2midi.convert import Options
 from video2midi.notes import Settings
 
@@ -77,3 +79,37 @@ def test_video_without_falling_bars_uses_the_key_lights(tmp_path) -> None:
 	result = run(scene, tmp_path, Options(trim=False))
 	assert result.info['bars'].startswith('not used')
 	assert_matches(in_video(result), scene.notes, scene.fps)
+
+
+def _busy_band(falling: bool, speed: float = 4.0, seed: int = 1) -> np.ndarray:
+	"""A band above the keys (frames, rows, keys) where most of what changes does not fall: a picture
+	that comes and goes over many keys, and sparks that flicker in place. A few keys have bars."""
+	rng = np.random.default_rng(seed)
+	n, h, keys = 240, 48, 88
+	band = np.zeros((n, h, keys), np.float32)
+	for f in range(n):
+		if (f // 30) % 2:
+			band[f, :20, 20:60] = 70  # a picture behind the bars, shown now and then
+		sparks = rng.random((h, keys)) < 0.005
+		band[f][sparks] = rng.uniform(30, 65, sparks.sum())
+	if falling:
+		ahead = (h - 1 - np.arange(h)) / speed  # frames until a row's moment reaches the band's bottom
+		for k in (5, 9, 66, 70, 75):
+			edges = np.cumsum(rng.uniform(4, 14, 40))
+			for f in range(n):
+				t = f + ahead
+				on = np.searchsorted(edges, t) % 2 == 1
+				band[f, on, k] = 76
+	return np.clip(band, 0, 255).astype(np.uint8)
+
+
+def test_bar_speed_is_found_through_a_busy_background() -> None:
+	band = _busy_band(falling=True)
+	v, gain = fall_speed(band, band > 34)
+	assert abs(v - 4.0) < 0.3 and gain >= 0.1
+
+
+def test_a_busy_background_alone_does_not_fall() -> None:
+	band = _busy_band(falling=False)
+	v, gain = fall_speed(band, band > 34)
+	assert v < 0.3 or gain < 0.1

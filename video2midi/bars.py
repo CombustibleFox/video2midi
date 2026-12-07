@@ -23,6 +23,8 @@ import numpy as np
 from .notes import _threshold, to_lab
 
 if TYPE_CHECKING:
+	from collections.abc import Callable
+
 	from .keyboard import Keyboard
 	from .notes import Note
 
@@ -36,6 +38,15 @@ SEAM_SIDES = 0.8  # ...if both sides show the bar's full colour (of its 90th per
 SEAM_WIDTH = 1.25  # frames a seam may last at half its depth
 TOUCH = 0.6  # frames; bars closer than this are one note following on from another
 ALONE = 3.0  # frames a bar no key lit up for must last to be taken for a note
+SOLID = 0.8  # ...and the share of the band's rows that must see it as bright as a bar all along
+ECHO_COVER = 0.75  # ...and not mostly covered by the bars of the keys next to it
+GAP_MAX = 4.0  # frames between two bars of one lit key that may be the gap drawn between strokes
+TAIL = 2.0  # frames a key must stay lit after a seam in its bar for that to be a new stroke
+BAR_SHARE = 0.75  # of the colour distance of a key's bars, what shows a bar is there (not sparks)
+HAZE_SEEN = 0.5  # share of the band's rows that must see that
+HAZE_REACH = 1  # timeline steps around such a moment that count as part of a bar
+RELEASE = 0.5  # frames a note may end after its key light goes dark
+AGREE = 0.5  # share of the columns that must see the bars fall at about the same speed
 MIN_RUN = 0.6  # frames; shorter lit stretches in the timeline are noise
 BACKGROUND_NEAR = 18.0  # colour distance (CIE76) to the scene's background that still counts as it
 LABEL_SPAN = 6  # frames after a bar's start searched for a printed note name
@@ -98,7 +109,13 @@ class BarBand:
 
 def fall_speed(band_d: np.ndarray, lit: np.ndarray) -> tuple[float, float]:
 	"""Pixels per frame the bars move down the band, and how much better that explains one frame
-	from the one before than standing still does (0-1; near 0: nothing falls)."""
+	from the one before than standing still does (0-1; near 0: nothing falls).
+
+	In a scene with a busy background (sparks that hang in the air, glow over pressed keys, a
+	picture that fades in and out) most of what changes in the band does not fall, and over the
+	whole band standing still explains it best. Then the speed is judged key by key instead: only
+	the columns where moving explains the change well get a say, each as much as any other.
+	"""
 	h = band_d.shape[1]
 	active = np.flatnonzero(lit[:-1].sum(axis=(1, 2)) > 0.02 * lit.shape[1] * lit.shape[2])
 	if len(active) < 10:
@@ -108,29 +125,57 @@ def fall_speed(band_d: np.ndarray, lit: np.ndarray) -> tuple[float, float]:
 	b = band_d[pick + 1].astype(np.float32)
 	y = np.arange(h, dtype=np.float32)
 
-	def error(v: float) -> float:
+	def error(v: float, still: bool = False) -> np.ndarray:
+		"""Mean difference per (frame, key) after moving the earlier frame down by v, over the rows
+		it still covers (`still`: over those rows, without moving it)."""
 		src = y - v  # the row a sample in the later frame was at one frame before
 		ok = src >= 0
 		if ok.sum() < h / 4:
-			return np.inf
+			return np.full((a.shape[0], a.shape[2]), np.inf, np.float32)
+		if still:
+			return np.abs(a[:, ok] - b[:, ok]).mean(axis=1)
 		lo = np.floor(src[ok]).astype(int)
 		f = (src[ok] - lo)[None, :, None]
 		hi = np.minimum(lo + 1, h - 1)
 		moved = a[:, lo] * (1 - f) + a[:, hi] * f
-		return float(np.abs(moved - b[:, ok]).mean())
+		return np.abs(moved - b[:, ok]).mean(axis=1)
 
-	coarse = np.arange(0.0, 0.75 * h, 1.0)
-	errs = np.array([error(v) for v in coarse])
-	v = float(coarse[int(np.argmin(errs))])
-	fine = np.arange(max(v - 1, 0.05), v + 1.0001, 0.05)
-	errs_f = np.array([error(x) for x in fine])
-	v = float(fine[int(np.argmin(errs_f))])
-	still = errs[0]
-	gain = 1 - errs_f.min() / still if still > 0 else 0.0
-	return v, float(gain)
+	def ratio(v: float) -> np.ndarray:
+		"""How much of the change over the rows moving by v covers it explains away, per (frame, key);
+		1 where there is no change there (a change in the rows it leaves out explains nothing)."""
+		base = error(v, still=True)
+		return np.where(base > 2.0, error(v) / np.maximum(base, 1e-6), 1.0)
+
+	def best(
+		score: Callable[[np.ndarray], float], step: float, of: Callable[[float], np.ndarray] = error
+	) -> tuple[float, float, float]:
+		"""(speed, its score, the score of standing still), lowest score first coarse then fine."""
+		coarse = np.arange(0.0, 0.75 * h, step)
+		errs = np.array([score(of(v)) for v in coarse])
+		v = float(coarse[int(np.argmin(errs))])
+		fine = np.arange(max(v - step, 0.05), v + step + 1e-4, 0.05)
+		errs_f = np.array([score(of(x)) for x in fine])
+		return float(fine[int(np.argmin(errs_f))]), float(errs_f.min()), float(errs[0])
+
+	v, err, still = best(lambda e: float(e.mean()), 1.0)
+	gain = 1 - err / still if still > 0 else 0.0
+	if v >= 0.3 and gain >= 0.1:
+		return v, gain
+	speeds = np.arange(0.0, 0.75 * h, 0.5)
+	ratios = np.stack([ratio(v) for v in speeds])  # (speeds, frames, keys)
+	cells = (error(0.0) > 2.0) & (ratios[1:].min(axis=0) < 0.5)
+	if cells.sum() < 20:
+		return v, gain
+	v, err, _ = best(lambda e: float(e[cells].mean()), 0.5, ratio)
+	# Bars fall at one speed (give or take a video's uneven frame times); flickering sparks seem to
+	# move by any amount at all.
+	own = speeds[np.argmin(ratios, axis=0)][cells]
+	if np.mean(np.abs(own - v) <= max(2.0, 0.15 * v)) < AGREE:
+		return v, 0.0
+	return v, 1 - err
 
 
-def timelines(band_d: np.ndarray, thr: float, v: float) -> tuple[np.ndarray, np.ndarray, float]:
+def timelines(band_d: np.ndarray, thr: float | np.ndarray, v: float) -> tuple[np.ndarray, np.ndarray, float]:
 	"""Pooled timeline of every key: (share of votes lit, mean colour distance) per step, and the
 	frame (relative to the band's lowest row) of step 0. Step i is frame t0 + i / BIN."""
 	n, h, keys = band_d.shape
@@ -159,16 +204,17 @@ def timelines(band_d: np.ndarray, thr: float, v: float) -> tuple[np.ndarray, np.
 	return lit, dist, t0
 
 
-def label_zone(lit: np.ndarray, dist: np.ndarray, thr: float) -> tuple[int, int] | None:
+def label_zone(lit: np.ndarray, dist: np.ndarray, thr: float | np.ndarray) -> tuple[int, int] | None:
 	"""Where the note names printed near the bottom of every bar are, in timeline steps after the
 	bar's start, if the bars have them: the stretch where nearly every bar that starts after a clear
 	gap is darker than its own colour. (A seam can be there too, but only in some bars.)"""
 	profiles = []
 	span = LABEL_SPAN * BIN
+	thr_k = np.broadcast_to(thr, lit.shape[1:])
 	for k in range(lit.shape[1]):
 		on = lit[:, k] >= 0.5
 		for s in np.flatnonzero(on[1:] & ~on[:-1]) + 1:
-			if s < 2 * BIN or s + span + BIN > len(on) or not (dist[s - 2 * BIN : s, k] < thr).all():
+			if s < 2 * BIN or s + span + BIN > len(on) or not (dist[s - 2 * BIN : s, k] < thr_k[k]).all():
 				continue
 			after = slice(s + span, s + span + LABEL_AFTER * BIN)
 			if after.stop > len(on) or not on[after].all() or on[s : s + span].mean() <= 0.4:
@@ -186,6 +232,38 @@ def label_zone(lit: np.ndarray, dist: np.ndarray, thr: float) -> tuple[int, int]
 	if not len(where):
 		return None
 	return max(int(where[0]) - 1, 1), int(where[-1]) + 3
+
+
+def _without_haze(lit: np.ndarray, band_d: np.ndarray, thr: float, v: float) -> tuple[np.ndarray, np.ndarray]:
+	"""Clear the stretches of the timeline that nothing as bright as a bar fell through.
+
+	Sparks and glow that drift about in the band can be bright enough to count as lit, but seldom
+	as bright as a bar, and where they fill the gap between two bars of one key the strokes run
+	together. Above a key its bars are the commonest bright thing (they are all one colour, or a
+	few), so samples close to that brightness show where bars really are. Thin bars (quick notes)
+	seldom reach it all along, so only stretches more than a few steps from any such sample are
+	cleared. Returns that timeline, and how much of the band saw a bar's brightness at every step.
+	"""
+	keys = band_d.shape[2]
+	high = np.full(keys, np.inf, np.float32)
+	pick = band_d[:: max(1, len(band_d) // 1000)]
+	for k in range(keys):
+		col = pick[:, :, k]
+		above = col[col > thr]
+		if len(above) >= 100:
+			hist, edges = np.histogram(above, bins=np.arange(thr, above.max() + 4.001, 4.0))
+			high[k] = max(thr, BAR_SHARE * float(edges[np.argmax(hist)] + 2.0))
+	if not np.isfinite(high).any():
+		return lit, lit
+	high = np.where(np.isfinite(high), high, thr)
+	bright, _, _ = timelines(band_d, high, v)
+	near = bright > HAZE_SEEN
+	w = HAZE_REACH
+	padded = np.pad(near, ((w, w), (0, 0)))
+	seen = np.zeros_like(near)
+	for d in range(2 * w + 1):
+		seen |= padded[d : d + len(near)]
+	return np.where(seen, lit, 0.0).astype(lit.dtype), bright
 
 
 def runs(lit: np.ndarray, dist: np.ndarray, zone: tuple[int, int] | None = None) -> list[list[tuple[float, float]]]:
@@ -304,6 +382,7 @@ def follow_bars(
 		info['bars'] = 'not used (nothing falls onto the keys)'
 		return notes
 	lit, dist, t0 = timelines(band_d, thr, v)
+	lit, bright = _without_haze(lit, band_d, thr, v)
 	bars = _no_echo_seams(runs(lit, dist, label_zone(lit, dist, thr)))
 	dt = float(np.median(np.diff(times)))
 	first = float(times[0])
@@ -327,7 +406,9 @@ def follow_bars(
 				continue  # struck again: its key light starts unevenly
 			f = (n.start - first) / dt
 			near = starts[np.searchsorted(starts, f - expected - reach) : np.searchsorted(starts, f - expected + reach)]
-			diffs.extend(f - near)
+			if len(near):
+				# the bar nearest to where it should be (a quick run has others close by)
+				diffs.append(f - near[np.argmin(np.abs(f - expected - near))])
 	if len(diffs) < 5:
 		info['bars'] = 'not used (bars and key lights do not agree)'
 		return notes
@@ -347,23 +428,30 @@ def follow_bars(
 
 	timed = {p: [(a, b) for a, b in ((to_time(s), to_time(e)) for s, e in bars[index[p]]) if a < last - dt / 2] for p in index}
 
-	def covered(q: int) -> list[tuple[float, float]]:
-		"""Key q's bars, and the stretches its touching bars cover together."""
-		spans: list[list[float]] = []
-		for s, e in timed.get(q, []):
-			if spans and s - spans[-1][1] <= TOUCH * dt:
-				spans[-1][1] = e
-			else:
-				spans.append([s, e])
-		return timed.get(q, []) + [(s, e) for s, e in spans]
+	def solid(k: int, s: float, e: float) -> bool:
+		"""Is the bar as bright as a bar through and through? Sparks and glow that hang about above a
+		key light up only some of the rows that look at a moment, and seldom as brightly."""
+		inside = bright[int(np.ceil(s)) + BIN // 2 : int(np.floor(e)) - BIN // 2, k]
+		return len(inside) > 0 and float(inside.mean()) >= SOLID
+
+	solid_bars = {(p, to_time(s), to_time(e)) for p in index for s, e in bars[index[p]] if solid(index[p], s, e)}
 
 	def echoes(p: int, s: float, e: float) -> bool:
-		"""Is this bar the edge of a neighbour's (wide bars reach over a black key's column)?"""
-		return any(abs(s2 - s) < dt and abs(e2 - e) < dt for q in (p - 2, p - 1, p + 1, p + 2) for s2, e2 in covered(q))
+		"""Is this bar the edges of its neighbours' (wide bars reach over the next key's column)?
+		Most of it is covered by bars of the keys next to it, give or take sparks around them."""
+		spans = sorted((s2, e2) for q in (p - 2, p - 1, p + 1, p + 2) for s2, e2 in timed.get(q, []) if s2 < e and e2 > s)
+		covered, reach = 0.0, s
+		for s2, e2 in spans:
+			lo, hi = max(s2 - MATCH * dt, reach), min(e2 + MATCH * dt, e)
+			if hi > lo:
+				covered += hi - lo
+				reach = hi
+		return covered >= ECHO_COVER * (e - s)
 
 	out: list[Note] = []
 	found: list[tuple[int, float, float]] = []
 	matched = split = moved = dropped = 0
+	claimed: dict[int, dict[int, list[tuple[float, float]]]] = {}
 	for p, ns in by_pitch.items():
 		mine = timed[p]
 		# every bar goes to one note: the one lit when it arrived that started nearest to it
@@ -380,12 +468,45 @@ def follow_bars(
 			if (s, e) in owner:
 				continue
 			near = [owner[b] for b in owner if abs(b[1] - s) <= TOUCH * dt or abs(e - b[0]) <= TOUCH * dt]
-			if near:
+			if near and (p, s, e) in solid_bars:
 				claims[near[0]].append((s, e))
 				claims[near[0]].sort()
 				owner[(s, e)] = near[0]
-			elif e - s >= ALONE * dt and not echoes(p, s, e) and not any(n.start < e and n.end > s for n in ns):
+			elif (
+				e - s >= ALONE * dt
+				and (p, s, e) in solid_bars
+				and not echoes(p, s, e)
+				and not any(n.start < e and n.end > s for n in ns)
+			):
 				found.append((p, s, e))
+		claimed[p] = claims
+
+	# Some videos draw every bar a little shorter than its note, so that one stroke of a key and the
+	# next are two bars with a gap between them, and the key stays lit across it. A key that glows
+	# on after it is let go stays lit across a real gap too, but then a note's key light also goes
+	# dark later after its bar's end than such gaps are wide. Where the two agree the gap is only
+	# drawing, and what the bars lack is added back to every bar's end.
+	gaps = [
+		b[0] - a[1]
+		for claims in claimed.values()
+		for c in claims.values()
+		for a, b in zip(c, c[1:])
+		if 0 < b[0] - a[1] < GAP_MAX * dt
+	]
+	lags = [
+		by_pitch[p][i].end - c[-1][1]
+		for p, claims in claimed.items()
+		for i, c in claims.items()
+		if abs(c[0][0] - by_pitch[p][i].start) <= MATCH * dt
+	]
+	short = 0.0
+	if len(gaps) >= 5 and len(lags) >= 5:
+		gap, lag = float(np.median(gaps)), float(np.median(lags))
+		if gap >= 0.75 * dt and abs(lag - gap) <= 0.75 * dt:
+			short = lag
+	for p, ns in by_pitch.items():
+		mine = timed[p]
+		claims = claimed[p]
 		key_out: list[Note] = []
 		for i, n in enumerate(ns):
 			mine_here = claims.get(i, [])
@@ -408,11 +529,22 @@ def follow_bars(
 			if abs(mine_here[0][0] - n.start) > MATCH * dt:
 				key_out.append(n)
 				continue
+			# A stroke the bars show right as the key goes dark is sparks over the bar's end: the key
+			# would have stayed lit for it.
+			while len(mine_here) > 1 and mine_here[-1][0] > n.end - TAIL * dt:
+				mine_here = [*mine_here[:-2], (mine_here[-2][0], mine_here[-1][1])]
 			matched += 1
 			split += len(mine_here) - 1
 			nxt = ns[i + 1].start if i + 1 < len(ns) else np.inf
 			for j, (s, e) in enumerate(mine_here):
-				end = min(e, mine_here[j + 1][0] if j + 1 < len(mine_here) else max(nxt, s + dt / 2))
+				if j + 1 < len(mine_here):
+					end = min(e + short, mine_here[j + 1][0])  # struck again while lit
+				else:
+					end = e + short
+					if s < n.end:
+						# no later than the key light goes dark (sparks over a bar's end)
+						end = min(end, n.end + RELEASE * dt)
+					end = min(end, max(nxt, s + dt / 2))
 				if j == len(mine_here) - 1 and abs(end - n.end) > 0.5 * dt:
 					moved += 1
 				key_out.append(replace(n, start=s, end=max(end, s + dt / 2)))
@@ -431,4 +563,5 @@ def follow_bars(
 	info['bar_ends_moved'] = moved
 	info['bar_dropped'] = dropped
 	info['bar_added'] = len(found)
+	info['bar_gap_frames'] = round(short / dt, 2)
 	return out
