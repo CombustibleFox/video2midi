@@ -41,6 +41,7 @@ ALONE = 3.0  # frames a bar no key lit up for must last to be taken for a note
 SOLID = 0.8  # ...and the share of the band's rows that must see it as bright as a bar all along
 ECHO_COVER = 0.75  # ...and not mostly covered by the bars of the keys next to it
 GAP_MAX = 4.0  # frames between two bars of one lit key that may be the gap drawn between strokes
+SLIVER = 1.0  # frames; shorter stretches of a bar before a seam are not a stroke of their own
 TAIL = 2.0  # frames a key must stay lit after a seam in its bar for that to be a new stroke
 BAR_SHARE = 0.75  # of the colour distance of a key's bars, what shows a bar is there (not sparks)
 HAZE_SEEN = 0.5  # share of the band's rows that must see that
@@ -53,6 +54,8 @@ LABEL_SPAN = 6  # frames after a bar's start searched for a printed note name
 LABEL_DIP = 0.92  # of the bar's colour, where the name is
 LABEL_SHARE = 0.5  # of the bars that show it
 LABEL_AFTER = 4  # frames of even colour a bar must go on with after its name to be learnt from
+CHORD = 1.0  # frames apart the notes of one chord may seem to start
+HELD = 1.0  # frames they must all sound together after the last one starts
 LAGS = 1.5  # frames a key light may lag the bar of a note struck with it
 TRUST = 0.6  # share of notes the bars must agree with before they are used
 
@@ -358,6 +361,27 @@ def _no_echo_seams(bars: list[list[tuple[float, float]]]) -> list[list[tuple[flo
 	return out
 
 
+def _chords_together(notes: list[Note], dt: float) -> None:
+	"""Start together, in place, the notes struck as one chord that start up to CHORD frames apart."""
+	order = sorted(notes, key=lambda n: n.start)
+	i = 0
+	while i < len(order):
+		chord = [order[i]]
+		for m in order[i + 1 :]:
+			if m.start - chord[0].start > CHORD * dt:
+				break
+			if m.pitch not in {c.pitch for c in chord}:
+				chord.append(m)
+		last = max(c.start for c in chord)
+		if len(chord) > 1 and last > chord[0].start and min(c.end for c in chord) >= last + HELD * dt:
+			at = float(np.median([c.start for c in chord]))
+			for c in chord:
+				c.start = at
+			i += len(chord)
+		else:
+			i += 1
+
+
 def follow_bars(
 	notes: list[Note],
 	band: BarBand,
@@ -538,6 +562,16 @@ def follow_bars(
 			# would have stayed lit for it.
 			while len(mine_here) > 1 and mine_here[-1][0] > n.end - TAIL * dt:
 				mine_here = [*mine_here[:-2], (mine_here[-2][0], mine_here[-1][1])]
+			# Nor is a stretch of bar before the key lit up (sparks, a neighbour's bar ending there) when
+			# the key lit up as the next stretch began, or a sliver at the start of a long bar: the
+			# stroke starts at whichever end of it the key light agrees with. (A quick run of strokes
+			# has slivers all along, and lights up with the first.)
+			while len(mine_here) > 1 and (
+				abs(mine_here[1][0] - n.start) < abs(mine_here[0][0] - n.start) - 0.5 * dt
+				or ((a := mine_here[0][1] - mine_here[0][0]) < SLIVER * dt and mine_here[1][1] - mine_here[1][0] > 4 * a)
+			):
+				start = min(mine_here[0][0], mine_here[1][0], key=lambda t: abs(t - n.start))
+				mine_here = [(start, mine_here[1][1]), *mine_here[2:]]
 			matched += 1
 			split += len(mine_here) - 1
 			nxt = ns[i + 1].start if i + 1 < len(ns) else np.inf
@@ -575,6 +609,10 @@ def follow_bars(
 		if len(near):
 			m.start = float(np.median(near))
 			m.end = max(m.end, m.start + dt / 2)
+	# What is left: notes a little under a frame apart that all sound on together for a while after
+	# the last of them starts, on different keys, are one chord the bars spread a little. (A quick
+	# run goes on from one key to the next and is not held like that.)
+	_chords_together(out, dt)
 	shown = sum(1 for n in notes if n.end - n.start >= 2 * dt)
 	if matched < TRUST * max(shown, 1):
 		info['bars'] = f'not used (bars agree with only {matched} of {len(notes)} notes)'

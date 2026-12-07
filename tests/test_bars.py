@@ -12,9 +12,9 @@ import numpy as np
 from synth import Scene, random_notes
 from test_video2midi import assert_matches, in_video, run
 
-from video2midi.bars import fall_speed
+from video2midi.bars import _chords_together, fall_speed
 from video2midi.convert import Options
-from video2midi.notes import Settings
+from video2midi.notes import Note, Settings
 
 
 def quick_repeats(scene: Scene) -> list[tuple[int, float, float, int]]:
@@ -113,3 +113,12 @@ def test_a_busy_background_alone_does_not_fall() -> None:
 	band = _busy_band(falling=False)
 	v, gain = fall_speed(band, band > 34)
 	assert v < 0.3 or gain < 0.1
+
+
+def test_chord_spread_by_its_bars_starts_together() -> None:
+	dt = 1 / 30
+	chord = [Note(48, 1.0, 2.0), Note(52, 1.0 + 0.6 * dt, 2.0), Note(55, 1.0 + 0.3 * dt, 1.5)]
+	run = [Note(60 + i, 3.0 + i * 0.8 * dt, 3.0 + (i + 1) * 0.8 * dt) for i in range(4)]  # quick, one after another
+	_chords_together(chord + run, dt)
+	assert len({n.start for n in chord}) == 1
+	assert len({n.start for n in run}) == 4
