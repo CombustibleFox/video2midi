@@ -166,6 +166,7 @@ PRICE = 0.3  # share of a bar's area that must be explained for its key to be on
 PRICE_BLACK = PRICE
 GLOW_SHARE = 0.5  # a note whose bar is mostly another bar's glow is dropped
 BACKGROUND = 0.15  # bar probability below which a row of a key is background
+NAMED_LEVEL = 0.35  # a short bar under its name is lit at least this much
 GAP_LEVEL = 0.1  # a note name can dim a bar to nearly this; the gap between two bars is darker
 SAME_BAR = 5.0  # colour difference (CIE Lab) below which two cells show the same bar
 
@@ -280,6 +281,7 @@ def _segments(
 	cells: np.ndarray | None = None,
 	near: int = 0,
 	longest: int = 0,
+	apart: np.ndarray | None = None,
 ) -> list[tuple[int, int, bool]]:
 	"""Bars of one key: (first row, end row, whether it starts at a seam).
 
@@ -287,8 +289,8 @@ def _segments(
 	(`level`: their mean bar probability per row): a letter, an outline or a sparkle printed on a
 	bar does not cut it in two, while the gap between two bars of a key is background. A note
 	name printed across a dark bar can dim the whole of it, but its rows are uneven (`letters`,
-	see _uneven: in the gap or within `near` rows of it, as the even outline along a name's edge
-	is not), none of the key's cells (`cells`: their bar probability, (rows, cells)) is
+	see _uneven: in the gap or within `near` rows or half a name's height of it, as the even
+	outline along a name's edge is not), none of the key's cells (`cells`: their bar probability, (rows, cells)) is
 	background all along it, and it is no taller than letters are (`longest` rows, about a key's
 	width), so it does not cut the bar either; in a gap some cells stay background all along,
 	however the bars beside it reach in, and a long gap is a gap whatever glows in it. Then they
@@ -296,14 +298,21 @@ def _segments(
 	once. Pieces shorter than `min_rows` are dropped.
 
 	Bars are not cut where their colour changes: on the test videos that was nearly always a
-	letter, a highlight or a texture on the bar, hardly ever the other hand's bar with no gap."""
+	letter, a highlight or a texture on the bar, hardly ever the other hand's bar with no gap.
+	Runs that start or end in `apart` (short bars found under their names, see _named_short)
+	are never joined: the light between them and the key's other bars is a wider bar's beside."""
 	on = on.astype(np.int8)
 	edges = np.flatnonzero(np.diff(np.concatenate(([0], on, [0]))))
 	merged: list[list[int]] = []
 	for a, b in zip(edges[::2], edges[1::2]):
 		gap = slice(merged[-1][1], a) if merged else None
-		if merged and (
-			level[gap].min() >= 0.5 or (a - merged[-1][1] <= longest and _lettered(gap, level, letters, cells, near))
+		if (
+			merged
+			and not (apart is not None and (apart[a] or apart[merged[-1][1] - 1]))
+			and (
+				level[gap].min() >= 0.5
+				or (a - merged[-1][1] <= longest and _lettered(gap, level, letters, cells, max(near, longest // 2)))
+			)
 		):
 			merged[-1][1] = b
 		else:
@@ -346,7 +355,12 @@ def _uneven(light: np.ndarray, level: np.ndarray) -> np.ndarray:
 
 
 def _seams(
-	lab: np.ndarray, width: int, letters: np.ndarray | None = None, level: np.ndarray | None = None, depth: float = 10.0
+	lab: np.ndarray,
+	width: int,
+	letters: np.ndarray | None = None,
+	level: np.ndarray | None = None,
+	depth: float = 10.0,
+	cells: np.ndarray | None = None,
 ) -> np.ndarray:
 	"""Rows (of `lab`: a key's own cells, (rows, cells, 3)) crossed by a narrow dark line, no
 	more than `width` rows tall, over nearly all of the cells and in a darker shade of the bar
@@ -359,20 +373,33 @@ def _seams(
 	n = len(lab)
 	if lab.shape[1] == 0 or n < 3:
 		return np.zeros(n, bool)
+	rows = np.arange(n)
+
+	def sides(values: np.ndarray, sign: int) -> np.ndarray:
+		"""values over the rows just beyond `width` on one side of each row"""
+		return values[np.clip(rows[:, None] + sign * (width + 1 + np.arange(width + 1)), 0, n - 1)]
+
+	# Where two bars with rounded corners meet, the key's edge cells (`cells`: bar probability,
+	# (rows, cells)) show background while its middle stays lit: that is the line between them,
+	# however thin, and whatever is printed beside it. A name is printed over the whole bar, so
+	# its outline never shows that; a white key's name fits inside its bar, a black key's can be
+	# wider.
+	rounded = np.zeros(n, bool)
+	if cells is not None and cells.shape[1] >= 6:
+		lo, hi = np.minimum(cells[:, 0], cells[:, -1]), np.maximum(cells[:, 0], cells[:, -1])
+		edge = (lo + hi) / 2
+		rounded = (lo < 0.35) & (hi < 0.5) & (cells[:, 1:-1].mean(axis=1) >= 0.5)
+		for sign in (-1, 1):  # in a dip: the bars on both sides of it reach the edges
+			rounded &= np.median(sides(edge, sign), axis=1) >= 0.7
 	light = np.ascontiguousarray(lab[..., 0], np.float32)
 	kernel = np.ones((2 * width + 1, 1), np.uint8)
 	closed = cv2.morphologyEx(light, cv2.MORPH_CLOSE, kernel, borderType=cv2.BORDER_REPLICATE)
 	seam = ((closed - light) > depth).mean(axis=1) >= 0.75
 	if not seam.any():
-		return seam
+		return rounded
 	# and darker than the bar on both sides of it
 	row_light = np.median(light, axis=1)
-	rows = np.arange(n)
-	sides = []
-	for sign in (-1, 1):
-		near = [row_light[np.clip(rows + sign * (width + 1 + i), 0, n - 1)] for i in range(width + 1)]
-		sides.append(np.median(near, axis=0))
-	seam &= row_light < np.minimum(*sides) - depth
+	seam &= row_light < np.minimum(np.median(sides(row_light, -1), axis=1), np.median(sides(row_light, 1), axis=1)) - depth
 	ab = np.median(lab[..., 1:], axis=1)  # (rows, 2)
 	around = (ab[np.clip(rows - width - 1, 0, n - 1)] + ab[np.clip(rows + width + 1, 0, n - 1)]) / 2
 	chroma = np.linalg.norm(around, axis=1)
@@ -380,13 +407,13 @@ def _seams(
 	same_hue = (chroma < 8) | (along >= 0.3 * chroma)
 	seam &= same_hue
 	if letters is None or level is None or not seam.any():
-		return seam
-	# the line between two bars is even; the outline of letters follows their shapes
+		return seam | rounded
+	# Otherwise the line between two bars is even, where the outline of letters follows their
+	# shapes, and the bars on both sides of it are plain and solid.
 	seam &= ~(letters | np.roll(letters, 1) | np.roll(letters, -1))
 	for sign in (-1, 1):
-		side = np.clip(rows[:, None] + sign * (width + 1 + np.arange(width + 1)), 0, n - 1)
-		seam &= (letters[side].mean(axis=1) < 0.5) & (np.median(level[side], axis=1) >= 0.7)
-	return seam
+		seam &= (sides(letters, sign).mean(axis=1) < 0.5) & (np.median(sides(level, sign), axis=1) >= 0.7)
+	return seam | rounded
 
 
 def detect(roll: Roll, kb: Keyboard, settings: Settings, info: dict | None = None) -> list[Note]:
@@ -430,12 +457,14 @@ def detect(roll: Roll, kb: Keyboard, settings: Settings, info: dict | None = Non
 		own = owns[k]
 		level = p[:, own].mean(axis=1)
 		letters = _uneven(lab[:, own, 0], level)
-		seam = _seams(lab[:, own], seam_rows, letters, level)
-		for a, b, joined in _segments(states[:, k], level, seam, min_rows, letters, p[:, own], seam_rows, letter_rows):
+		seam = _seams(lab[:, own], seam_rows, letters, level, cells=p[:, own])
+		named = _named_short(k, states, level, letters, geo.cover, own, min_rows, 2 * letter_rows) if letter_rows else None
+		for a, b, joined in _segments(states[:, k], level, seam, min_rows, letters, p[:, own], seam_rows, letter_rows, named):
 			# a bar starts abruptly; a glow, a light or a picture in the background fades in
 			if (
 				not joined
 				and a > 0
+				and not (named is not None and named[a])
 				and np.median(level[a : min(b, a + 2 * edge)]) - level[max(0, a - 2 * edge) : a].min() < 0.2
 			):
 				continue
@@ -464,6 +493,48 @@ def detect(roll: Roll, kb: Keyboard, settings: Settings, info: dict | None = Non
 	notes = _drop_bursts(notes, info)
 	_together(notes, 2.0 * roll.step)
 	return notes
+
+
+def _named_short(
+	k: int,
+	states: np.ndarray,
+	level: np.ndarray,
+	letters: np.ndarray,
+	cover: np.ndarray,
+	own: np.ndarray,
+	shortest: int,
+	longest: int,
+) -> np.ndarray:
+	"""Turn key k on (in `states`) for the very short notes whose bars are mostly hidden under
+	their names: too dim on the whole to count as a bar, as the name's dark outline covers much
+	of it, but plainly lit, lettered, and with no other key's bar there to explain it. Returns
+	the rows turned on."""
+	others = [j for j in np.flatnonzero(cover[:, own].sum(axis=1) > 0) if j != k]
+	on = states[:, k].astype(np.int8)
+	ends = np.flatnonzero(np.diff(np.concatenate(([0], on, [0]))))
+	solid = np.zeros(len(level), bool)  # its own bars (not a stray row or two)
+	for a, b in zip(ends[::2], ends[1::2]):
+		solid[a:b] = b - a >= shortest
+	clear = ~solid
+	if others:
+		clear &= ~states[:, others].any(axis=1)
+	# the whole lit stretch, which must stand apart from the key's own bars: under the name of a
+	# bar that does count, only some rows are lit this much
+	lit = clear & (level >= BACKGROUND)
+	edges = np.flatnonzero(np.diff(np.concatenate(([0], lit.astype(np.int8), [0]))))
+	n = len(level)
+	named = np.zeros(n, bool)
+	for a, b in zip(edges[::2], edges[1::2]):
+		if (a > 0 and solid[a - 1]) or (b < n and solid[b]):
+			continue
+		run = level[a:b] >= NAMED_LEVEL
+		if not run.any():
+			continue
+		x, y = a + int(np.argmax(run)), b - int(np.argmax(run[::-1]))
+		if shortest <= y - x <= longest and letters[x:y].mean() >= 0.5:
+			states[x:y, k] = True
+			named[x:y] = True
+	return named
 
 
 def _same_hue(glow: np.ndarray, bar: np.ndarray) -> bool:

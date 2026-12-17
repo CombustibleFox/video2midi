@@ -21,6 +21,7 @@ from video2midi.notes import (
 	_drop_bursts,
 	_fill_outlines,
 	_halo,
+	_named_short,
 	_seams,
 	_segments,
 	_uneven,
@@ -98,18 +99,28 @@ def test_note_names_on_the_bars_do_not_split_them(tmp_path) -> None:
 NAMED = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data', 'named_bars.npz')
 NAMED_DIM = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data', 'named_bars_dim.npz')
 NAMED_720 = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data', 'named_bars_720.npz')
+REPEATS = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data', 'repeats_full.npz')
 
 
 def _bars_of(data, name: str) -> list[tuple[int, int]]:
-	"""Bars found in one key's rows of a roll (as detect cuts them)."""
+	"""Bars found in one key's rows of a roll (as detect cuts them). With the rows where the
+	bars of the keys sharing its cells are on (`<name>_others`), it also looks for the short
+	bars hidden under their names."""
 	lab = data[name + '_lab'].astype(np.float32)
 	cells = data[name + '_p'].astype(np.float32)
 	level = cells.mean(axis=1)
 	width = max(2, round(0.025 / float(data['step'])))
 	longest = int(float(data['white_width']) / (float(data['speed']) * float(data['step'])))
 	letters = _uneven(lab[..., 0], level)
-	seam = _seams(lab, width, letters, level)
-	pieces = _segments(data[name + '_on'], level, seam, 4, letters, cells, width, longest)
+	on, named = data[name + '_on'].copy(), None
+	if name + '_others' in data:
+		states = np.stack([on, data[name + '_others']], axis=1)
+		named = _named_short(
+			0, states, level, letters, np.ones((2, cells.shape[1])), np.arange(cells.shape[1]), 4, 2 * longest
+		)
+		on = states[:, 0]
+	seam = _seams(lab, width, letters, level, cells=cells)
+	pieces = _segments(on, level, seam, 4, letters, cells, width, longest, named)
 	return [(int(a), int(b)) for a, b, _ in pieces]
 
 
@@ -129,6 +140,19 @@ def test_note_names_across_the_bars_do_not_cut_them() -> None:
 	# Later in the same video, where brighter bars elsewhere make this one look dimmer: the name
 	# leaves little of a short bar
 	assert len(_bars_of(np.load(NAMED_DIM), 'fs4')) == 1
+
+
+def test_repeats_and_short_notes_under_their_names() -> None:
+	# Rows of the same video, 3 minutes in. A4 and E4 struck again at once: the dark line between
+	# the bars is no darker than a name's outline, but the bars' rounded corners show the cut
+	data = np.load(REPEATS)
+	assert len(_bars_of(data, 'a4')) == 2
+	assert len(_bars_of(data, 'e4')) == 2
+	# D#5 held, then a 0.09 s note: its bar hides under its name ("Eb"), too dim to count as a bar,
+	# and the light of the wide bars beside it joins it to the held one before
+	bars = _bars_of(data, 'ds5')
+	assert len(bars) == 2
+	assert 15 <= bars[1][1] - bars[1][0] <= 30  # 0.06 to 0.12 s
 
 
 def test_video_without_falling_bars_is_refused(tmp_path) -> None:
