@@ -281,9 +281,9 @@ footer { position: relative; z-index: 1; width: fit-content; max-width: 100%; ma
 .kbview { position: relative; border-radius: calc(var(--radius) - 2px); overflow: hidden; border: var(--border-w) solid var(--card-border); background: #111; }
 .kbview svg { display: block; width: 100%; height: auto; cursor: crosshair; touch-action: none; user-select: none; }
 .kbview.busy svg { cursor: progress; opacity: .55; }
-.kbbusy { position: absolute; inset: 0; display: grid; place-items: center; color: #fff; font-weight: 700; text-shadow: 0 1px 4px #000; }
-.kbbusy::before { content: ""; width: 22px; height: 22px; margin-bottom: 44px; border-radius: 50%; border: 3px solid rgba(255,255,255,.35); border-top-color: #fff;
-  animation: spin .8s linear infinite; position: absolute; }
+.kbbusy { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px;
+  background: rgba(0, 0, 0, .45); color: #fff; font-weight: 700; text-shadow: 0 1px 4px #000; }
+.kbbusy .track { width: min(360px, 70%); margin-top: 0; }
 .clabel { fill: #ff6b6b; stroke: #111; stroke-width: 3px; paint-order: stroke; font-weight: 700; font-family: system-ui, sans-serif; }
 .row.between { justify-content: space-between; }
 .facts li.warn { background: color-mix(in srgb, var(--err) 15%, var(--btn-bg)); color: var(--err); }

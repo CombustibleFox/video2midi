@@ -9,6 +9,7 @@ frames are read and measured on several threads.
 from __future__ import annotations
 
 import os
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
@@ -81,10 +82,10 @@ class _Run:
 	edges: list[np.ndarray] = field(default_factory=list)  # of each frame, rows 0 to the keyboard (see _add_edges)
 
 
-def _sample_runs(video: Video, start: float, end: float, count: int) -> list[_Run]:
-	"""Runs of frames at `count` times spread between start and end. Each worker takes every
-	WORKERS-th time with its own copy of the video: going to a time decodes from the key frame
-	before it, which is most of the work."""
+def _sample_runs(video: Video, start: float, end: float, count: int, tick: Callable[[], None] = lambda: None) -> list[_Run]:
+	"""Runs of frames at `count` times spread between start and end, calling tick after each.
+	Each worker takes every WORKERS-th time with its own copy of the video: going to a time
+	decodes from the key frame before it, which is most of the work."""
 	times = [float(t) for t in np.linspace(start, end, count + 2)[1:-1]]
 
 	def read(part: int) -> list[tuple[int, _Run]]:
@@ -92,12 +93,18 @@ def _sample_runs(video: Video, start: float, end: float, count: int) -> list[_Ru
 		with Video(video.path) as own:
 			for i in range(part, len(times), WORKERS):
 				frames = own.run(times[i], RUN)
+				tick()
 				if frames is not None:
 					out.append((i, _Run(times[i], frames)))
 		return out
 
 	if WORKERS == 1:
-		found = [(i, _Run(t, f)) for i, t in enumerate(times) if (f := video.run(t, RUN)) is not None]
+		found = []
+		for i, t in enumerate(times):
+			frames = video.run(t, RUN)
+			tick()
+			if frames is not None:
+				found.append((i, _Run(t, frames)))
 	else:
 		found = [x for part in _parallel(read, list(range(WORKERS))) for x in part]
 	return [run for _, run in sorted(found, key=lambda x: x[0])]
@@ -261,9 +268,10 @@ def _best_shift(ea: np.ndarray, eb: np.ndarray, centre: float, radius: float) ->
 	return float(shifts[j])
 
 
-def _speed(runs: list[_Run], y0: int, y1: int, fps: float) -> tuple[float, float]:
+def _speed(runs: list[_Run], y0: int, y1: int, fps: float, tick: Callable[[], None] = lambda: None) -> tuple[float, float]:
 	"""Pixels per second the content between rows y0 and y1 moves down, and how clearly
-	(0 = no rigid downward motion at all, 1 = perfect). The runs need their edges (_add_edges)."""
+	(0 = no rigid downward motion at all, 1 = perfect). The runs need their edges (_add_edges).
+	Calls tick after measuring each run."""
 	if y1 - y0 < 24 or not runs:
 		return 0.0, 0.0
 	h = y1 - y0
@@ -274,6 +282,12 @@ def _speed(runs: list[_Run], y0: int, y1: int, fps: float) -> tuple[float, float
 	spans = []
 
 	def measure(run: _Run) -> tuple | None:
+		try:
+			return _measure(run)
+		finally:
+			tick()
+
+	def _measure(run: _Run) -> tuple | None:
 		ds = _distinct(run, y0, y1, fps)
 		if len(ds) < 2:
 			return None
@@ -387,26 +401,59 @@ def _band(runs: list[_Run], top: int, v: float, fps: float) -> tuple[int, int]:
 	return y0 + pad, y1 - pad
 
 
-def analyse(video: Video, start: float = 0.0, end: float | None = None, rows: tuple[int, int] | None = None) -> Scene:
+class _Progress:
+	"""Adds up the shares of finished work and reports the total, from any thread."""
+
+	def __init__(self, report: Callable[[float], None] | None) -> None:
+		self.report = report
+		self.done = 0.0
+		self.lock = threading.Lock()
+
+	def part(self, share: float, count: int = 1) -> Callable[[], None]:
+		"""A tick to call `count` times over a step taking `share` of the whole."""
+
+		def tick() -> None:
+			with self.lock:
+				self.done += share / max(1, count)
+				if self.report:
+					self.report(min(1.0, self.done))
+
+		return tick
+
+
+def analyse(
+	video: Video,
+	start: float = 0.0,
+	end: float | None = None,
+	rows: tuple[int, int] | None = None,
+	progress: Callable[[float], None] | None = None,
+) -> Scene:
+	"""Find the keyboard, the speed the notes fall at and the rows they fall through.
+	progress, if given, is called now and then with the fraction done (0-1)."""
 	end = video.duration if end is None or end > video.duration else end
 	if end <= start:
 		start, end = 0.0, video.duration
-	runs = _sample_runs(video, start, end, SAMPLES)
+	# shares of the time each step takes, about the same for most videos
+	steps = _Progress(progress)
+	runs = _sample_runs(video, start, end, SAMPLES, steps.part(0.35, SAMPLES))
 	if not runs:
 		msg = 'could not read any frames'
 		raise KeyboardNotFoundError(msg)
 	kb, clean, signature = _locate([r.frames[0] for r in runs], rows)
+	steps.part(0.25)()
 	runs = [r for r in runs if shows_keyboard(r.frames[0], kb, signature) and shows_keyboard(r.frames[-1], kb, signature)]
 	fps = video.fps
 	top = kb.top
 	_add_edges(runs, clean, top, 0.8 * kb.white_width)
+	steps.part(0.05)()
 	# first guess at the speed from everything above the keys, then the rows that move with it
-	v, clarity = _speed(runs, int(top * 0.05), int(top * 0.97), fps)
+	v, clarity = _speed(runs, int(top * 0.05), int(top * 0.97), fps, steps.part(0.2, len(runs)))
 	y0 = y1 = 0
 	if v > 0 and clarity > 0.1:
 		y0, y1 = _band(runs, top, v, fps)
+		steps.part(0.03)()
 		if y1 - y0 >= 24:
-			v2, clarity2 = _speed(runs, y0, y1, fps)
+			v2, clarity2 = _speed(runs, y0, y1, fps, steps.part(0.12, len(runs)))
 			if v2 > 0 and clarity2 > 0.1:
 				v = v2
 		else:

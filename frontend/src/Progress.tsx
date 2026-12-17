@@ -37,7 +37,8 @@ export default function Progress({ job, theme, isLink }: { job: JobState | null;
   return (
     <div className="card progress" role="status" aria-live="polite">
       <h2>{TITLES[status] ?? status}…</h2>
-      <div className={"track" + (theme.playful ? " playful" : "")}>
+      <div className={"track" + (theme.playful ? " playful" : "")} role="progressbar" aria-label={TITLES[status] ?? status}
+        aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}>
         <div className="fill" style={{ width: `${pct}%` }} />
         {theme.playful && (
           <div className="rider" style={{ left: `${pct}%` }}><Mascot kind={theme.playful} size={44} /></div>

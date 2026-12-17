@@ -27,6 +27,7 @@ export default function CheckView({ job, options, onOptions, octave, onOctave, o
   const [drag, setDrag] = useState<[number, number] | null>(null);
   const svg = useRef<SVGSVGElement>(null);
   const busy = job.status === "finding";
+  const pct = Math.round((job.progress ?? 0) * 100);
 
   useEffect(() => {
     if (busy || !job.has_image) return;
@@ -124,7 +125,14 @@ export default function CheckView({ job, options, onOptions, octave, onOctave, o
               strokeWidth={2} vectorEffect="non-scaling-stroke" />
           )}
         </svg>
-        {busy && <div className="kbbusy" role="status">Looking for the keyboard…</div>}
+        {busy && (
+          <div className="kbbusy" role="status">
+            <span>Looking for the keyboard…{pct > 0 && ` ${pct}%`}</span>
+            <div className="track" role="progressbar" aria-label="Looking for the keyboard" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}>
+              <div className="fill" style={{ width: `${pct}%` }} />
+            </div>
+          </div>
+        )}
       </div>
       <div className="row between">
         <span className="muted small">

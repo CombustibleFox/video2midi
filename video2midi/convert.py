@@ -67,14 +67,20 @@ class NoBarsError(KeyboardNotFoundError):
 _scenes: dict[tuple, Scene] = {}  # the last few analyses, so converting after a search does not redo it
 
 
-def _analyse(video: Video, start: float, end: float | None, rows: tuple[int, int] | None) -> Scene:
+def _analyse(
+	video: Video,
+	start: float,
+	end: float | None,
+	rows: tuple[int, int] | None,
+	progress: Callable[[float], None] | None = None,
+) -> Scene:
 	try:
 		key: tuple | None = (os.path.abspath(video.path), os.path.getmtime(video.path), start, end, rows)
 	except OSError:
 		key = None
 	if key is not None and key in _scenes:
 		return copy.copy(_scenes[key])
-	scene = analyse(video, start, end, rows)
+	scene = analyse(video, start, end, rows, progress)
 	if key is not None:
 		while len(_scenes) >= 4:
 			_scenes.pop(next(iter(_scenes)))
@@ -82,9 +88,12 @@ def _analyse(video: Video, start: float, end: float | None, rows: tuple[int, int
 	return copy.copy(scene)
 
 
-def locate_keyboard(video: Video, options: Options) -> tuple[Keyboard, np.ndarray]:
-	"""Find the keyboard, returning it and the clean picture it was found in."""
-	scene = _analyse(video, options.start, options.end, options.keyboard_rows)
+def locate_keyboard(
+	video: Video, options: Options, progress: Callable[[float], None] | None = None
+) -> tuple[Keyboard, np.ndarray]:
+	"""Find the keyboard, returning it and the clean picture it was found in. progress, if
+	given, is called with the fraction done."""
+	scene = _analyse(video, options.start, options.end, options.keyboard_rows, progress)
 	return scene.keyboard, scene.image
 
 
