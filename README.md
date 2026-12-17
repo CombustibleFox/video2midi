@@ -149,8 +149,10 @@ hands on a real piano and blur quick repeats together.
    couple of pixels of each other start together.
 7. **Separate the hands.** The colours of the bars are clustered by hue. Hands in two
    shades of one hue, or white and a pale tint, are told apart in the CIE Lab colour plane
-   (not when the darker shade is just the black keys). Tracks are ordered from lowest to
-   highest, so two colours become *Left hand* and *Right hand*.
+   (not when the darker shade is just the black keys). A video that changes its colours on
+   the way (a new theme for a new section) is split where the colours change, and the hands
+   are told apart in each part. Tracks are ordered from lowest to highest, so two colours
+   become *Left hand* and *Right hand*.
 8. **Tempo.** The note onsets are matched against beat grids in 10-second windows, and
    the most likely tempo for each window is chained into sections with as few tempo
    changes as the music allows (a Viterbi pass). Where the tempo changes, the old and

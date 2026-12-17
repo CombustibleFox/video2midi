@@ -548,7 +548,7 @@ def _by_shade(notes: list[Note], info: dict) -> list[Note] | None:
 	return notes
 
 
-def assign_tracks(notes: list[Note], settings: Settings, info: dict | None = None) -> list[Note]:  # noqa: PLR0911
+def assign_tracks(notes: list[Note], settings: Settings, info: dict | None = None) -> list[Note]:
 	"""Give every note a track: by the colour of its bar (one colour per hand), by a split
 	point, or all on one."""
 	info = info if info is not None else {}
@@ -562,6 +562,97 @@ def assign_tracks(notes: list[Note], settings: Settings, info: dict | None = Non
 		for x in notes:
 			x.track = 0 if x.pitch < settings.split_at else 1
 		return notes
+	parts = _palettes(notes)
+	if len(parts) == 1:
+		return _by_colour(notes, settings, info)
+	return _by_colour_in_parts(notes, parts, settings, info)
+
+
+def _note_lab(notes: list[Note]) -> np.ndarray:
+	"""Bar colours in CIE Lab, lightness halved: a black key's bar a shade darker than its
+	hand's stays close to it."""
+	lab = to_lab(np.array([x.color for x in notes], np.uint8).reshape(-1, 1, 3)).reshape(-1, 3)
+	return lab * np.array([0.5, 1, 1], np.float32)
+
+
+def _palettes(notes: list[Note], near: float = 15.0) -> list[np.ndarray]:
+	"""Some videos change their colours on the way (a showreel of themes, a new section in new
+	colours). The points where they do: the colours of the notes just after were not seen
+	before, and those of the notes just before are not seen again. Returns the note indices of
+	each stretch, in time order."""
+	starts = np.array([x.start for x in notes])
+	order = np.argsort(starts, kind='stable')
+	if len(notes) < 40:
+		return [order]
+	lab = _note_lab(notes)
+	ts = starts[order]
+
+	def unseen(a: np.ndarray, b: np.ndarray) -> float:
+		"""Share of the notes `a` whose colour is not among the notes `b` (a few strays of it
+		do not count: a held note of the old colours lingers past the change)."""
+		close = (np.linalg.norm(lab[a][:, None] - lab[b][None], axis=2) < near).sum(axis=1)
+		return float((close < max(2, 0.05 * len(b))).mean())
+
+	scores = []
+	grid = np.arange(ts[0] + 6, ts[-1] - 3, 1.0)
+	for t in grid:
+		# the new colours were never seen before, and the old ones do not come back: not one
+		# hand pausing while the other plays on
+		recent = order[(ts >= t - 6) & (ts < t)]
+		after = order[(ts >= t) & (ts < t + 6)]
+		if len(recent) < 6 or len(after) < 6:
+			scores.append(0.0)
+			continue
+		scores.append(min(unseen(after, order[ts < t]), unseen(recent, order[ts >= t])))
+	cuts: list[float] = []
+	for i, sc in enumerate(scores):
+		if sc > 0.7 and sc >= max(scores[max(0, i - 4) : i + 5]) and (not cuts or grid[i] - cuts[-1] >= 5):
+			cuts.append(float(grid[i]))
+	edges = [-np.inf, *cuts, np.inf]
+	return [order[(ts >= a) & (ts < b)] for a, b in zip(edges[:-1], edges[1:])]
+
+
+def _by_colour_in_parts(notes: list[Note], parts: list[np.ndarray], settings: Settings, info: dict) -> list[Note]:
+	"""Hands told apart in each stretch of one palette on its own: the lower colour is the
+	left hand. A stretch in one colour takes the hand that colour had elsewhere, or, a colour
+	not seen elsewhere, is split where the hands meet elsewhere."""
+	hand = np.full(len(notes), -1)
+	lab = _note_lab(notes)
+	known: list[tuple[np.ndarray, int]] = []  # colour, hand
+	single = []
+	for part in parts:
+		sub = [notes[i] for i in part]
+		_by_colour(sub, settings, {})
+		tracks = np.array([x.track for x in sub])
+		k = int(tracks.max()) + 1
+		if k == 1:
+			single.append(part)
+			continue
+		h = (tracks >= k / 2).astype(int)  # more than two colours: the lower ones are the left hand
+		hand[part] = h
+		for g in (0, 1):
+			known.append((np.median(lab[part][h == g], axis=0), g))
+	pitches = np.array([x.pitch for x in notes])
+	both = (hand == 0).any() and (hand == 1).any()
+	split = (np.median(pitches[hand == 0]) + np.median(pitches[hand == 1])) / 2 if both else None
+	for part in single:
+		centre = np.median(lab[part], axis=0)
+		dist = [float(np.linalg.norm(centre - c)) for c, _ in known]
+		if dist and min(dist) < 15:
+			hand[part] = known[int(np.argmin(dist))][1]
+		elif split is not None:
+			hand[part] = (pitches[part] >= split).astype(int)
+		else:
+			hand[part] = 0
+	for x, h in zip(notes, hand):
+		x.track = int(h)
+	info['tracks'] = f'colours change {len(parts) - 1} times'
+	return notes
+
+
+def _by_colour(notes: list[Note], settings: Settings, info: dict) -> list[Note]:
+	"""Tracks by the colours of the bars (one palette for the whole of `notes`), ordered from
+	the lowest to the highest."""
 	hsv = np.array([_hue_sat(x.color) for x in notes])
 	sat = hsv[:, 1]
 	colored = sat > 0.25

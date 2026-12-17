@@ -159,3 +159,21 @@ def test_black_keys_in_a_darker_shade_are_one_hand() -> None:
 	pitches = [int(p) for p in rng.integers(40, 90, 100)]
 	notes = _notes([(dark if p % 12 in (1, 3, 6, 8, 10) else blue, p) for p in pitches])
 	assert _by_shade(notes, {}) is None
+
+
+def test_hands_follow_a_change_of_colours() -> None:
+	# pink left and yellow right hand for 20 s, then mint left and white right; in between, the
+	# left hand plays alone for a while (a pause is not a change of colours)
+	rng = np.random.default_rng(5)
+	pink, yellow, mint, white = (150, 110, 235), (60, 190, 240), (170, 225, 140), (240, 245, 240)
+	notes = []
+	for i in range(240):
+		t = i * 0.15
+		left = i % 2 == 0 or 8 <= t < 11
+		color = (pink if left else yellow) if t < 20 else (mint if left else white)
+		pitch = int(rng.integers(40, 58) if left else rng.integers(64, 84))
+		notes.append(Note(pitch, t, t + 0.12, color))
+	info: dict = {}
+	assign_tracks(notes, Settings(), info)
+	assert info['tracks'] == 'colours change 1 times'
+	assert all(n.track == (0 if n.pitch < 60 else 1) for n in notes)
