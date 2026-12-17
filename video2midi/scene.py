@@ -2,12 +2,16 @@
 and which rows above the keyboard show nothing but falling bars.
 
 Everything here works on a few dozen frames spread through the video (and the frame right
-after each, to see the bars move), so it takes a couple of seconds however long the video is.
+after each, to see the bars move), so it takes the same time however long the video is. The
+frames are read and measured on several threads.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import os
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 
 import cv2
 import numpy as np
@@ -15,8 +19,22 @@ import numpy as np
 from .keyboard import Keyboard, KeyboardNotFoundError, find_keyboard
 from .video import Video
 
+if TYPE_CHECKING:
+	from collections.abc import Callable
+
 SAMPLES = 40
 DEBUG = False
+# Frames are read and measured on several threads (OpenCV and numpy let go of Python's lock
+# while they work), each reading with its own copy of the video.
+WORKERS = max(1, min(4, os.cpu_count() or 1))
+
+
+def _parallel(fn: Callable, items: list) -> list:
+	"""fn over items on WORKERS threads, results in order."""
+	if WORKERS == 1 or len(items) < 2:
+		return [fn(x) for x in items]
+	with ThreadPoolExecutor(WORKERS) as pool:
+		return list(pool.map(fn, items))
 
 
 @dataclass
@@ -60,15 +78,29 @@ RUN = 10  # frames read at each sample time
 class _Run:
 	t: float
 	frames: list[np.ndarray]
+	edges: list[np.ndarray] = field(default_factory=list)  # of each frame, rows 0 to the keyboard (see _add_edges)
 
 
 def _sample_runs(video: Video, start: float, end: float, count: int) -> list[_Run]:
-	out = []
-	for t in np.linspace(start, end, count + 2)[1:-1]:
-		frames = video.run(t, RUN)
-		if frames is not None:
-			out.append(_Run(float(t), frames))
-	return out
+	"""Runs of frames at `count` times spread between start and end. Each worker takes every
+	WORKERS-th time with its own copy of the video: going to a time decodes from the key frame
+	before it, which is most of the work."""
+	times = [float(t) for t in np.linspace(start, end, count + 2)[1:-1]]
+
+	def read(part: int) -> list[tuple[int, _Run]]:
+		out = []
+		with Video(video.path) as own:
+			for i in range(part, len(times), WORKERS):
+				frames = own.run(times[i], RUN)
+				if frames is not None:
+					out.append((i, _Run(times[i], frames)))
+		return out
+
+	if WORKERS == 1:
+		found = [(i, _Run(t, f)) for i, t in enumerate(times) if (f := video.run(t, RUN)) is not None]
+	else:
+		found = [x for part in _parallel(read, list(range(WORKERS))) for x in part]
+	return [run for _, run in sorted(found, key=lambda x: x[0])]
 
 
 def _support(kb: Keyboard, image: np.ndarray, frames: list[np.ndarray]) -> np.ndarray:
@@ -143,14 +175,26 @@ def _cost(ea: np.ndarray, eb: np.ndarray, shifts: np.ndarray) -> np.ndarray:
 	fractional shifts interpolated. Only rows both frames show are compared."""
 	h = ea.shape[0]
 	out = np.full(len(shifts), np.inf)
-	for i, s in enumerate(shifts):
-		k = int(np.floor(s))
-		f = float(s - k)
+	whole = np.floor(shifts).astype(int)
+	for k in np.unique(whole):
 		if k < 0 or k + 9 >= h:
 			continue
-		# eb[y] for y in [k+1, h): ea[y-k] * (1-f) + ea[y-k-1] * f
-		moved = (1 - f) * ea[1 : h - k] + f * ea[: h - k - 1]
-		out[i] = float(np.abs(eb[k + 1 :] - moved).mean())
+		# eb[y] for y in [k+1, h): ea[y-k] * (1-f) + ea[y-k-1] * f, that is base + f * step
+		base = ea[1 : h - k]
+		miss = eb[k + 1 :] - base
+		step = None
+		buf = np.empty_like(miss)
+		for i in np.flatnonzero(whole == k):
+			f = float(shifts[i] - k)
+			if f == 0:
+				np.abs(miss, out=buf)
+			else:
+				if step is None:
+					step = ea[: h - k - 1] - base
+				np.multiply(step, f, out=buf)
+				np.subtract(miss, buf, out=buf)
+				np.abs(buf, out=buf)
+			out[i] = float(buf.mean())
 	return out
 
 
@@ -161,16 +205,25 @@ class _Motion:
 	dt: float  # seconds between them
 
 
-def _distinct(
-	run: _Run, background: np.ndarray, y0: int, y1: int, fps: float, width: float = 9
-) -> list[tuple[float, np.ndarray, np.ndarray]]:
-	"""The frames of a run whose content changed since the frame before: (time, frame, edges).
-	Videos made at a lower frame rate than they are stored at repeat frames, and a repeat
-	shows an earlier moment than its time says."""
+def _add_edges(runs: list[_Run], background: np.ndarray, top: int, width: float) -> None:
+	"""Work out the edges (see _edges) of every frame once, for all the rows above the keys:
+	those of any rows y0 to y1 are rows y0 to y1 - 1 of these."""
+
+	def edges(run: _Run) -> list[np.ndarray]:
+		return [_edges(f, background, 0, top, width) for f in run.frames]
+
+	for run, e in zip(runs, _parallel(edges, runs)):
+		run.edges = e
+
+
+def _distinct(run: _Run, y0: int, y1: int, fps: float) -> list[tuple[float, np.ndarray, np.ndarray]]:
+	"""The frames of a run whose content changed since the frame before: (time, frame, edges
+	of rows y0 to y1). Videos made at a lower frame rate than they are stored at repeat
+	frames, and a repeat shows an earlier moment than its time says."""
 	out = []
 	prev = None
-	for i, f in enumerate(run.frames):
-		e = _edges(f, background, y0, y1, width)
+	for i, (f, full) in enumerate(zip(run.frames, run.edges)):
+		e = full[y0 : y1 - 1]
 		if prev is not None:
 			# new content when a fair number of rows changed, measured against each row's own
 			# edges (still parts of the picture, such as sheet music, must not drown the bars)
@@ -208,9 +261,9 @@ def _best_shift(ea: np.ndarray, eb: np.ndarray, centre: float, radius: float) ->
 	return float(shifts[j])
 
 
-def _speed(runs: list[_Run], background: np.ndarray, y0: int, y1: int, fps: float, width: float = 9) -> tuple[float, float]:
+def _speed(runs: list[_Run], y0: int, y1: int, fps: float) -> tuple[float, float]:
 	"""Pixels per second the content between rows y0 and y1 moves down, and how clearly
-	(0 = no rigid downward motion at all, 1 = perfect)."""
+	(0 = no rigid downward motion at all, 1 = perfect). The runs need their edges (_add_edges)."""
 	if y1 - y0 < 24 or not runs:
 		return 0.0, 0.0
 	h = y1 - y0
@@ -219,23 +272,29 @@ def _speed(runs: list[_Run], background: np.ndarray, y0: int, y1: int, fps: floa
 	total = np.zeros(len(grid))
 	weight = 0.0
 	spans = []
-	for run in runs:
-		ds = _distinct(run, background, y0, y1, fps, width)
+
+	def measure(run: _Run) -> tuple | None:
+		ds = _distinct(run, y0, y1, fps)
 		if len(ds) < 2:
-			continue
+			return None
 		(ta, _, ea), (tb, _, eb) = ds[0], ds[1]
 		ea, eb = _moving_rows(ea, eb)
 		scale = float(np.abs(ea).mean() + np.abs(eb).mean())
 		if scale < 0.02:
-			continue
+			return None
 		c = _cost(ea, eb, pixels) / scale
 		ok = np.isfinite(c)
 		if ok.sum() < 10:
-			continue
+			return None
 		c[~ok] = np.nanmax(c[ok])
-		total += np.interp(grid * (tb - ta), pixels, c, right=float(np.nanmax(c)))
+		return np.interp(grid * (tb - ta), pixels, c, right=float(np.nanmax(c))), (ds[0], ds[-1])
+
+	for m in _parallel(measure, runs):
+		if m is None:
+			continue
+		total += m[0]
 		weight += 1
-		spans.append((ds[0], ds[-1]))
+		spans.append(m[1])
 	if weight < 3:
 		return 0.0, 0.0
 	total /= weight
@@ -243,15 +302,17 @@ def _speed(runs: list[_Run], background: np.ndarray, y0: int, y1: int, fps: floa
 	clarity = float(np.clip(1 - total[k] / max(np.median(total), 1e-6), 0, 1))
 	v = float(grid[k])
 	# refine over the longest span of each run, where a fraction of a pixel per frame adds up
-	ests = []
-	for (ta, _, fa), (tb, _, fb) in spans:
+
+	def refine(span: tuple) -> float | None:
+		(ta, _, fa), (tb, _, fb) = span
 		dt = tb - ta
 		if dt <= 0:
-			continue
+			return None
 		ea, eb = _moving_rows(fa, fb)
 		s = _best_shift(ea, eb, v * dt, max(4.0, 0.3 * v * dt))
-		if s is not None:
-			ests.append(s / dt)
+		return None if s is None else s / dt
+
+	ests = [e for e in _parallel(refine, spans) if e is not None]
 	if DEBUG:
 		order = np.argsort(total)
 		print(
@@ -265,7 +326,7 @@ def _speed(runs: list[_Run], background: np.ndarray, y0: int, y1: int, fps: floa
 	return v, clarity
 
 
-def _band(runs: list[_Run], background: np.ndarray, top: int, v: float, fps: float, width: float = 9) -> tuple[int, int]:
+def _band(runs: list[_Run], top: int, v: float, fps: float) -> tuple[int, int]:
 	"""Rows above the keyboard whose content falls rigidly at v pixels per second.
 
 	Glow and sparks along the top of the keys, sheet music or titles above the roll, and the
@@ -279,7 +340,7 @@ def _band(runs: list[_Run], background: np.ndarray, top: int, v: float, fps: flo
 	energy = np.zeros(h)
 	n = 0
 	for run in runs:
-		ds = _distinct(run, background, 0, top, fps, width)
+		ds = _distinct(run, 0, top, fps)
 		if len(ds) < 2:
 			continue
 		(ta, _, ea), (tb, _, eb) = ds[0], ds[-1]
@@ -338,13 +399,14 @@ def analyse(video: Video, start: float = 0.0, end: float | None = None, rows: tu
 	runs = [r for r in runs if shows_keyboard(r.frames[0], kb, signature) and shows_keyboard(r.frames[-1], kb, signature)]
 	fps = video.fps
 	top = kb.top
+	_add_edges(runs, clean, top, 0.8 * kb.white_width)
 	# first guess at the speed from everything above the keys, then the rows that move with it
-	v, clarity = _speed(runs, clean, int(top * 0.05), int(top * 0.97), fps, 0.8 * kb.white_width)
+	v, clarity = _speed(runs, int(top * 0.05), int(top * 0.97), fps)
 	y0 = y1 = 0
 	if v > 0 and clarity > 0.1:
-		y0, y1 = _band(runs, clean, top, v, fps, 0.8 * kb.white_width)
+		y0, y1 = _band(runs, top, v, fps)
 		if y1 - y0 >= 24:
-			v2, clarity2 = _speed(runs, clean, y0, y1, fps, 0.8 * kb.white_width)
+			v2, clarity2 = _speed(runs, y0, y1, fps)
 			if v2 > 0 and clarity2 > 0.1:
 				v = v2
 		else:
