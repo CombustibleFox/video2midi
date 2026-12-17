@@ -82,6 +82,7 @@ export interface NoteOut {
   end: number;
   track: number;
   color: string; // as seen in the video
+  doubt?: string[]; // why the note may be wrong (keys of Result.doubts), if it may
 }
 
 export interface Track {
@@ -142,6 +143,7 @@ export interface Result {
   video_offset: number; // where the file starts in the video: the intro before the first note is trimmed off
   tracks: Track[];
   notes: NoteOut[];
+  doubts?: Record<string, string>; // what each reason a note may be wrong means
   keyboard: { low: number; high: number; low_name: string; high_name: string };
   tempo: { bpm: number; offset: number; map: TempoPoint[]; bars?: BarStart[] };
   view: ViewInfo;

@@ -33,6 +33,7 @@ class Note:
 	end: float
 	color: tuple[int, int, int] = (200, 200, 200)  # BGR as seen in the video
 	track: int = 0
+	doubt: str = ''  # why the note may be wrong, if it may (DOUBTS: comma-separated)
 
 	@property
 	def duration(self) -> float:
@@ -456,12 +457,15 @@ def detect(roll: Roll, kb: Keyboard, settings: Settings, info: dict | None = Non
 	found: list[tuple[int, int, int, bool, np.ndarray]] = []  # key, rows, looks like a glow, colour
 	keyed = []  # per key: its bar probability per row, short bars under names, bars, letters
 	dark_cuts: set[tuple[int, int]] = set()  # (key, row) where a bar was cut as its key went dark
+	rescued = []  # per key: rows of short bars found under their names, and by their key's light
 	for k in range(len(kb.keys)):
 		own = owns[k]
 		level = p[:, own].mean(axis=1)
 		letters = _uneven(lab[:, own, 0], level)
 		seam = _seams(lab[:, own], seam_rows, letters, level, cells=p[:, own])
 		named = _named_short(k, states, level, letters, geo.cover, own, min_rows, 2 * letter_rows) if letter_rows else None
+		by_name = named
+		lit = None
 		if lights is not None:
 			lit = _lit_short(k, states, level, lights, geo.cover, own, min_rows)
 			named = lit if named is None else named | lit
@@ -471,6 +475,8 @@ def detect(roll: Roll, kb: Keyboard, settings: Settings, info: dict | None = Non
 			pieces = [x for a, b, joined in pieces for x in _cut_where_dark(a, b, joined, k, lights, level, min_rows)]
 			dark_cuts |= {(k, a) for a, _, _ in pieces if a not in starts}
 		keyed.append((level, named, pieces, letters))
+		rescued.append((by_name, lit))
+	cuts = [{a for a, _, _ in pieces} for _, _, pieces, _ in keyed]  # bar starts before any rejoining
 	if lights is not None:
 		_rejoin_lit(
 			[pieces for _, _, pieces, _ in keyed],
@@ -497,14 +503,15 @@ def detect(roll: Roll, kb: Keyboard, settings: Settings, info: dict | None = Non
 			glow = bool(halo[a:b][:, own].mean() >= GLOW_SHARE) or (
 				key.black and _spill(k, a, b, owns, states, geo.cover, p, halo, lab)
 			)
-			found.append((k, a, b, glow, np.median(lab[a:b][:, own].reshape(-1, 3), axis=0)))
+			why = _doubts(k, a, b, level, rescued[k], cuts[k], dark_cuts, lights, roll.step)
+			found.append((k, a, b, glow, np.median(lab[a:b][:, own].reshape(-1, 3), axis=0), why))
 	# a glow comes and goes with the bar that casts it (a little inside its ends, where the
 	# bar is rounded and glows less); a dim bar of its own does not
 	tol = max(2, int(round(0.03 / roll.step)))
 	inside = max(tol, int(round(0.15 / roll.step)))
-	bars = [(k, a, b, col) for k, a, b, glow, col in found if not glow]
+	bars = [(k, a, b, col) for k, a, b, glow, col, _ in found if not glow]
 	glows = 0
-	for k, a, b, glow, col in found:
+	for k, a, b, glow, col, why in found:
 		if glow and any(
 			abs(j - k) <= 2 and -tol <= a - c <= inside and -tol <= e - b <= inside and _same_hue(col, col2)
 			for j, c, e, col2 in bars
@@ -512,12 +519,62 @@ def detect(roll: Roll, kb: Keyboard, settings: Settings, info: dict | None = Non
 			glows += 1
 			continue
 		bgr = np.median(roll.colors[a:b][:, owns[k]].reshape(-1, 3), axis=0)
-		notes.append(Note(kb.keys[k].note, float(times[a]), float(times[b - 1] + roll.step), tuple(int(x) for x in bgr)))
+		notes.append(
+			Note(kb.keys[k].note, float(times[a]), float(times[b - 1] + roll.step), tuple(int(x) for x in bgr), doubt=why)
+		)
 	info['glows'] = glows
 	notes.sort(key=lambda x: (x.start, x.pitch))
 	notes = _drop_bursts(notes, info)
 	_together(notes, 2.0 * roll.step)
 	return notes
+
+
+DOUBTS = {
+	'label': 'found only by the name printed on it: its bar hardly shows',
+	'light': 'found only by its key lighting up: its bar hardly shows',
+	'split': 'cut from the note before it where the key went dark',
+	'joined': 'two bars joined into one note because the key stayed lit',
+	'short': 'shorter than two frames of the video',
+	'faint': 'its bar is faint',
+	'unlit': 'its key hardly lights up while it plays',
+}
+DOUBT_SHORT = 2.0  # frames of the video
+DOUBT_FAINT = 0.4  # a bar's typical certainty (0-1) below which it is faint
+DOUBT_UNLIT = 0.3  # share of a note's frames its key is lit, below which it is unlit
+
+
+def _doubts(
+	k: int,
+	a: int,
+	b: int,
+	level: np.ndarray,
+	rescued: tuple[np.ndarray | None, np.ndarray | None],
+	starts: set[int],
+	dark_cuts: set[tuple[int, int]],
+	lights: _Lit | None,
+	step: float,
+) -> str:
+	"""Why the note of key `k` on rows a-b may be wrong, as keys of DOUBTS joined by commas."""
+	why = []
+	by_name, by_light = rescued
+	if by_name is not None and by_name[a:b].any():
+		why.append('label')
+	elif by_light is not None and by_light[a:b].any():
+		why.append('light')
+	if (k, a) in dark_cuts:
+		why.append('split')
+	if any(a < s < b for s in starts):
+		why.append('joined')
+	frame = lights.frame if lights is not None else 1 / (30 * step)
+	if b - a < DOUBT_SHORT * frame:
+		why.append('short')
+	if np.median(level[a:b]) < DOUBT_FAINT:
+		why.append('faint')
+	if lights is not None and lights.usable[k]:
+		inside = (lights.rows >= a + frame) & (lights.rows < b - frame)
+		if inside.sum() >= 2 and lights.bright[inside, k].mean() < DOUBT_UNLIT:
+			why.append('unlit')
+	return ','.join(why)
 
 
 @dataclass

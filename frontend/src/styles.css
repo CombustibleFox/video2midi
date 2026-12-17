@@ -305,6 +305,8 @@ kbd { font: 600 12px var(--font); padding: 1px 5px; border: 1px solid var(--line
 .compare-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 8px; }
 .compare-tools .spacer { flex: 1; }
 .compare-tools .clock { min-width: 150px; text-align: center; }
+.compare-tools .doubt-nav { display: inline-flex; align-items: center; gap: 6px; color: #c98400; font-weight: 600; }
+.compare-help .doubt { color: #c98400; font-weight: 600; }
 .compare-view { position: relative; background: #000; border-radius: calc(var(--radius) - 2px); overflow: hidden; border: var(--border-w) solid var(--card-border); }
 .compare-view svg { display: block; width: 100%; max-height: 62vh; }
 .compare-view .mnote { cursor: pointer; }

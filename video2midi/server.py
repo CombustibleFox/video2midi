@@ -50,7 +50,7 @@ from .media import (
 	ytdlp_version,
 )
 from .midi import write_midi
-from .notes import Settings
+from .notes import DOUBTS, Settings
 from .preview import LivePreview
 from .tempo import GRIDS
 from .video import Video
@@ -433,9 +433,11 @@ def result_json(job: Job) -> dict:
 				'end': round(n.end, 4),
 				'track': index[n.track],
 				'color': _hex(n.color),
+				**({'doubt': n.doubt.split(',')} if n.doubt else {}),
 			}
 			for n in result.notes
 		],
+		'doubts': DOUBTS,  # what each reason in a note's 'doubt' means
 		'keyboard': {'low': keys[0].note, 'high': keys[-1].note, 'low_name': keys[0].name, 'high_name': keys[-1].name},
 		'tempo': {
 			'bpm': tm.bpm,

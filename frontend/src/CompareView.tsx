@@ -68,6 +68,13 @@ export default function CompareView({ jobId, res, time, playing, colors, onSeek 
 
   const byPitch = useMemo(() => new Map(view.keys.map((k) => [k.pitch, k])), [view.keys]);
 
+  // notes the detector was unsure of, in time order, to step through
+  const doubtful = useMemo(
+    () => res.notes.map((note, i) => ({ note, i })).filter(({ note }) => note.doubt?.length).sort((a, b) => a.note.start - b.note.start),
+    [res.notes],
+  );
+  const why = (note: NoteOut) => (note.doubt ?? []).map((d) => res.doubts?.[d] ?? d).join("; ");
+
   // frame/second steps; , and . step a frame like most video players
   const step = (frames: number) => {
     const n = Math.min(lastFrame, Math.max(0, want + frames));
@@ -81,6 +88,7 @@ export default function CompareView({ jobId, res, time, playing, colors, onSeek 
       if (e.key === ",") step(-1);
       else if (e.key === ".") step(1);
       else if (e.key === "o" || e.key === "O") setOutlines((v) => !v);
+      else if ((e.key === "n" || e.key === "N") && doubtful.length) jump(e.key === "n" ? 1 : -1);
       else return;
       e.preventDefault();
     };
@@ -91,6 +99,14 @@ export default function CompareView({ jobId, res, time, playing, colors, onSeek 
   // what to draw: the notes as they stand in the frame shown
   const n = shown?.n ?? want;
   const tf = n / fps - offset; // file time of that frame
+  // the doubtful note after (or before) the one at the frame shown, with the bar just above the keys
+  const lead = view.speed > 0 ? Math.min(0.5, (view.hit - y0) / view.speed / 3) : 0;
+  const atDoubt = doubtful.findIndex(({ note }) => Math.abs(note.start - lead - tf) < 0.5 / fps);
+  const jump = (dir: 1 | -1) => {
+    const later = doubtful.filter(({ note }) => (dir > 0 ? note.start - lead > tf + 0.5 / fps : note.start - lead < tf - 0.5 / fps));
+    const to = dir > 0 ? later[0] : later[later.length - 1];
+    if (to) onSeek(Math.max(0, to.note.start - lead) + 1e-4);
+  };
   const v = view.speed;
   const reach = v > 0 ? (view.hit - y0) / v : 0; // seconds of music above the keys
   const bars: { note: NoteOut; i: number; x: number; w: number; top: number; bottom: number }[] = [];
@@ -110,7 +126,9 @@ export default function CompareView({ jobId, res, time, playing, colors, onSeek 
   const color = (note: NoteOut) => colors[note.track] ?? colors[0] ?? "#4cc38a";
   const hand = (note: NoteOut) => res.tracks[note.track]?.name.toLowerCase() ?? "";
   const tip = (note: NoteOut) =>
-    `${noteName(note.pitch)}${res.tracks.length > 1 ? ` · ${hand(note)}` : ""} · starts ${fmtTime(note.start)} · ${(note.end - note.start).toFixed(2)} s long\nClick to go to the frame it starts in`;
+    `${noteName(note.pitch)}${res.tracks.length > 1 ? ` · ${hand(note)}` : ""} · starts ${fmtTime(note.start)} · ${(note.end - note.start).toFixed(2)} s long` +
+    (note.doubt?.length ? `\nWorth checking: ${why(note)}` : "") +
+    "\nClick to go to the frame it starts in";
   const font = Math.max(12, W / 80);
 
   return (
@@ -122,6 +140,9 @@ export default function CompareView({ jobId, res, time, playing, colors, onSeek 
             <li>The picture is the video at the playhead. Your MIDI's notes are drawn on it as <b>outlines</b> that fall with the video's bars.</li>
             <li><span className="good">Bar inside an outline</span>: the note is right. <span className="bad">Bar with no outline</span>: the MIDI missed it. <span className="bad">Empty outline</span>: the MIDI has a note the video doesn't.</li>
             <li>Pick a moment by clicking the piano roll, or step through the video with the buttons (or the <kbd>,</kbd> and <kbd>.</kbd> keys). <kbd>O</kbd> hides the outlines to see the video underneath.</li>
+            {doubtful.length > 0 && (
+              <li><span className="doubt">Dashed amber outline</span>: a note the detector was unsure of. The ◀ ▶ buttons (or <kbd>N</kbd> and <kbd>Shift</kbd>+<kbd>N</kbd>) go from one to the next; hover it to see why.</li>
+            )}
           </ul>
 
           <div className="compare-tools">
@@ -133,6 +154,15 @@ export default function CompareView({ jobId, res, time, playing, colors, onSeek 
             <button type="button" onClick={() => step(1)} title="One frame on (.)">Frame ▶</button>
             <button type="button" onClick={() => step(Math.round(fps))} title="One second on">+1 s</button>
             <span className="spacer" />
+            {doubtful.length > 0 && (
+              <span className="doubt-nav" title="Notes the detector was unsure of, drawn dashed in amber (N / Shift+N)">
+                <button type="button" onClick={() => jump(-1)}>◀</button>
+                <span>
+                  {atDoubt >= 0 ? `Note to check ${atDoubt + 1} of ${doubtful.length}` : `${doubtful.length} notes to check`}
+                </span>
+                <button type="button" onClick={() => jump(1)}>▶</button>
+              </span>
+            )}
             <label className="inline" title="Draw the MIDI notes over the video (O)">
               <input type="checkbox" checked={outlines} onChange={(e) => setOutlines(e.target.checked)} /> Show MIDI notes
             </label>
@@ -155,6 +185,9 @@ export default function CompareView({ jobId, res, time, playing, colors, onSeek 
                       <title>{tip(note)}</title>
                       <rect x={x} y={top} width={w} height={bottom - top} fill="transparent" stroke="#000" strokeWidth={5} opacity={0.6} vectorEffect="non-scaling-stroke" />
                       <rect x={x} y={top} width={w} height={bottom - top} fill="transparent" stroke={color(note)} strokeWidth={2.5} vectorEffect="non-scaling-stroke" />
+                      {note.doubt?.length ? (
+                        <rect x={x - 3} y={top - 3} width={w + 6} height={bottom - top + 6} fill="transparent" stroke="#ffb020" strokeWidth={2.5} strokeDasharray="7 4" vectorEffect="non-scaling-stroke" />
+                      ) : null}
                     </g>
                   ))}
                   <line x1={0} x2={W} y1={view.hit} y2={view.hit} stroke="#fff" strokeOpacity={0.35} strokeDasharray="6 6" vectorEffect="non-scaling-stroke" />

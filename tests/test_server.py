@@ -99,6 +99,9 @@ def test_upload_check_convert_download(server, tmp_path) -> None:
 	first = min(n['start'] for n in res['notes'])
 	assert first < 0.05
 	assert abs(first + res['video_offset'] - min(n[1] for n in scene.notes)) < 0.05
+	# notes the detector was unsure of say why, in words the page can show
+	assert all(set(n.get('doubt', [])) <= set(res['doubts']) for n in res['notes'])
+	assert sum('doubt' in n for n in res['notes']) <= len(res['notes']) // 10  # a clean video: few if any
 	assert res['video_offset'] == res['tempo']['offset'] and res['tempo']['map'][0] == {
 		**res['tempo']['map'][0],
 		'time': 0.0,

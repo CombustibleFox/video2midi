@@ -19,6 +19,7 @@ from video2midi.notes import (
 	Settings,
 	_by_shade,
 	_cut_where_dark,
+	_doubts,
 	_drop_bursts,
 	_fill_outlines,
 	_halo,
@@ -362,3 +363,20 @@ def test_a_lit_key_finds_a_short_note_its_bars_hide() -> None:
 	states[100:148, 0] = states[174:260, 0] = True
 	lit[100 // 8 : 260 // 8] = 1
 	assert not _lit_short(0, states, level, _lights(lit), cover, own, 4).any()
+
+
+def test_notes_say_why_they_may_be_wrong() -> None:
+	level = np.full(200, 0.9)
+	level[150:190] = 0.3  # a faint bar
+	lights = _lit([(60, 64)])  # the key dark between two bars
+	none = (None, None)
+	assert _doubts(0, 10, 60, level, none, {10}, set(), lights, 0.004) == ''
+	assert _doubts(0, 64, 120, level, none, {64}, {(0, 64)}, lights, 0.004) == 'split'
+	assert _doubts(0, 10, 120, level, none, {10, 64}, set(), lights, 0.004) == 'joined'
+	assert _doubts(0, 150, 190, level, none, {150}, set(), lights, 0.004) == 'faint'
+	assert _doubts(0, 10, 20, level, none, {10}, set(), lights, 0.004) == 'short'
+	by_light = np.zeros(200, bool)
+	by_light[30:50] = True
+	assert _doubts(0, 30, 50, level, (None, by_light), {30}, set(), lights, 0.004) == 'light'
+	unlit = _lit([(0, 200)])
+	assert _doubts(0, 10, 60, level, none, {10}, set(), unlit, 0.004) == 'unlit'

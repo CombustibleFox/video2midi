@@ -70,6 +70,11 @@ it in your browser. Videos stay on your computer.
    an empty outline is an extra one. Keys the file plays at that moment are filled in.
    Step a frame at a time with the buttons or the `,` and `.` keys; `O` hides the
    outlines. Hover an outline to see its note, click it to go to the frame it starts in.
+   Notes the detector was unsure of get a dashed amber outline, and ◀ ▶ (or `N` and
+   `Shift+N`) step from one to the next; hovering one says why: found only by its key
+   lighting up or by its printed name, split or joined by the key's light, shorter than
+   two frames, a faint bar, or a key that hardly lit up while it played. On the
+   reference videos these few percent of the notes hold most of the mistakes.
 
 *More options* holds sensitivity, shortest note, colour difference between hands, part
 of the video, a fixed tempo instead of the one found in the music, whether to follow tempo
