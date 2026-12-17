@@ -177,7 +177,14 @@ bars closely, they help tell repeated notes apart (step 6).
    change and on a beat of the new tempo as its accents (bass notes, chords, held notes)
    say. After a fermata or a stretch of free time the count is picked up again from the
    accents. Then all the change points are fitted to the onsets together by least
-   squares, so beats sit in the middle of the notes played on them. Bar lines go where
+   squares, so beats sit in the middle of the notes played on them. Sections have one
+   tempo each, so a slowdown (ritardando) would come out as a step and leave the count a
+   fraction of a beat off after it; so last of all the beats are followed one by one (a
+   second Viterbi pass over beat times): each beat lands on the notes, long notes and
+   chords most of all, and is about as long as the one before, so gradual slowdowns are
+   cheap and half-beat jumps are not. The section tempos keep quarter notes quarter notes
+   and decide where the notes leave it open; the beats are written as as few tempo
+   changes as follow them within a few hundredths of a beat. Bar lines go where
    the bass and chords come in: the file is in 4/4, with an odd bar (2/4, 3/4 or 5/4)
    where the downbeat moves, and a pickup gets the rest of its bar before it. Note times
    never depend on the tempo unless a grid is chosen: it only decides where beats and
@@ -211,7 +218,9 @@ Known limits: the video needs falling bars (a video that only lights keys up is 
 read), the keyboard must be seen straight on and stay in one place for the whole video,
 and the bars must fall at a steady speed. A note re-struck with no visible seam between
 its two bars is read as one long note unless the key's light shows the break, and a black key's bar that starts on top of a
-neighbouring white key's bar of the same colour can be missed.
+neighbouring white key's bar of the same colour can be missed. Where only a note or two
+falls every few seconds, nothing says how many beats went by, so the beat count (and the
+bar lines after it) can come out a beat or two away from how the music was written.
 
 ## Development
 

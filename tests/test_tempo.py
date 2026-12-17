@@ -163,3 +163,23 @@ def test_pickup_starts_the_file_a_bar_early(tmp_path) -> None:
 	write_midi(path, notes, tm)
 	back = read_midi(path)
 	assert len(back) == len(notes)
+
+
+def test_a_slowdown_is_followed_beat_by_beat() -> None:
+	# 90 BPM, then a ritardando to 70 BPM over eight beats, then 90 again ("a tempo"). One tempo per
+	# section would leave the notes of the slowdown, and every note after it, off their beats.
+	lengths = [60 / 90] * 40 + list(60 / np.geomspace(90, 70, 8)) + [60 / 90] * 40
+	beats = 1.0 + np.concatenate([[0.0], np.cumsum(lengths)])
+	notes = []
+	for i, (a, b) in enumerate(zip(beats, beats[1:])):
+		for s in range(4):
+			at = a + s * (b - a) / 4
+			notes.append(Note(76 + (s * 5) % 7, at, at + 0.6 * (b - a) / 4, track=1))
+		if i % 2 == 0:
+			notes.append(Note(36 if i % 4 == 0 else 43, a, a + 1.8 * (b - a), track=0))
+	out, tm, _ = timing(notes)
+	for n in out:
+		b = tm.beat_at(n.start)
+		assert abs(b * 4 - round(b * 4)) < 0.15  # every note on its sixteenth
+	assert all(min(abs(p - 0), abs(p - 2), abs(p - 4)) < 0.05 for p in bass_positions(out, tm))
+	assert min(tm.bpms) < 80  # the slowdown is in the map

@@ -97,6 +97,8 @@ class TempoMap:
 		self.bpms = [60.0 * b / d for b, d in zip(db, dt)] + [self.last_bpm]
 		# meter: (beat a bar starts on, beats per bar from there on); the first bar line is at its beat
 		self.bars = list(bars) if bars else [(float(self.B[0]), BAR)]
+		# beats where a new section starts (its tempo changes); None: at every anchor
+		self.sections: list[float] | None = None
 
 	def bar_line(self, beat: float) -> float:
 		"""The bar line at or just before `beat`."""
@@ -136,6 +138,18 @@ class TempoMap:
 			return float(self.B[0] + (t - self.T[0]) * self.bpms[0] / 60.0)
 		return float(np.interp(t, self.T, self.B))
 
+	def beats_at(self, t: np.ndarray) -> np.ndarray:
+		"""`beat_at` for many times at once."""
+		t = np.asarray(t, float)
+		out = np.interp(t, self.T, self.B)
+		out = np.where(t >= self.T[-1], self.B[-1] + (t - self.T[-1]) * self.last_bpm / 60.0, out)
+		return np.where(t < self.T[0], self.B[0] + (t - self.T[0]) * self.bpms[0] / 60.0, out)
+
+	def bpms_at(self, t: np.ndarray) -> np.ndarray:
+		"""The tempo at each of times `t`."""
+		i = np.clip(np.searchsorted(self.T, np.asarray(t, float), side='right') - 1, 0, len(self.T) - 1)
+		return np.asarray(self.bpms)[i]
+
 	def time_at(self, beat: float) -> float:
 		if beat >= self.B[-1]:
 			return float(self.T[-1] + (beat - self.B[-1]) * 60.0 / self.last_bpm)
@@ -173,12 +187,11 @@ WINDOW, HOP = 10.0, 2.0  # seconds
 ANCHOR_REACH = 2.5  # seconds either side of the rough change point
 ANCHOR_SPAN = 3.0  # seconds of onsets either side of a candidate change point that must fit its grids
 BEAT_SPAN = 8.0  # seconds of music after a change that say where its beats are
-ACCENT_CAP = 0.75
+ACCENT_CAP = 0.75  # seconds; a note held longer stands out no more
 RESYNC_GAP = 2.0  # seconds without a new note...
 RESYNC_BEATS = 2.5  # ...and at least this many beats: the count may have slipped
 RESYNC_CLARITY = 0.3  # how clearly the accents after the gap must say where the beats are
 RESYNC_MIN = 0.15  # beats; a smaller slip is left to the least-squares fit
-RESYNC_MIN = 0.15  # beats; smaller slips are left to the least-squares fit  # seconds; a note held longer stands out no more
 NORMALISE = True
 
 
@@ -280,7 +293,7 @@ def estimate_tempo_map(notes: list[Note], step: float = 0.25, lo: float = 55, hi
 		split.append([st, b, en])
 	keep = split
 	if len(keep) == 1:
-		return TempoMap.constant(bpm0, phase0)
+		return follow_beats(notes, TempoMap.constant(bpm0, phase0), step)
 
 	fits = []
 	for st, b, en in keep:
@@ -363,7 +376,164 @@ def estimate_tempo_map(notes: list[Note], step: float = 0.25, lo: float = 55, hi
 		if a > clean[-1][0] + 1e-6 and b > clean[-1][1]:
 			clean.append((a, b))
 	tm = TempoMap([a for a, _ in clean], [b for _, b in clean], fits[-1][0])
-	return _fit_anchors(t, tm, step)
+	return follow_beats(notes, _fit_anchors(t, tm, step), step)
+
+
+FOLLOW_FRAME = 0.02  # seconds: where a beat may fall
+FOLLOW_SPREAD = 0.02  # seconds: how far off a note may be and still count as on the beat
+FOLLOW_BEATS = (0.25, 1.6)  # seconds: the shortest and longest beat
+FOLLOW_WEIGHT = 8.0  # the most one onset counts, against a typical one
+FOLLOW_EVEN = 300.0  # cost of a beat longer or shorter than the one before (per ln(ratio)^2)
+FOLLOW_STEP = 3.0  # the most a change of tempo costs: the music may change tempo at a stroke
+FOLLOW_JUMP = 0.05  # share of those costs left where the tempo map itself changes tempo
+FOLLOW_LEVEL = 5.0  # cost of a beat longer or shorter than the tempo map's (per ln(ratio)^2)
+FOLLOW_MAP = 1.0  # what a beat on one of the tempo map's beats earns
+FOLLOW_TRUST = 2.0  # seconds of notes either side that say whether the map is still on them
+FOLLOW_SMOOTH = 3  # beats either side that smooth a beat's time
+FOLLOW_STEADY = 0.08  # ln of how far a beat may be off the others nearby before the tempo is taken to change
+FOLLOW_TOL = 0.04  # beats a tempo map may be off the beats followed before it gets a new anchor
+
+
+def follow_beats(notes: list[Note], tm: TempoMap, step: float) -> TempoMap:
+	"""Follow the beats one by one, through slowdowns the windows can only see as one tempo.
+
+	The sections of `estimate_tempo_map` each have one tempo, so a ritardando comes out as a step,
+	and a slow passage with few notes fits more than one tempo; either way the count can slip by a
+	fraction of a beat, putting every note after it off its beat. Here each beat is placed in turn,
+	on the notes (long notes and chords most of all), with each beat about as long as the one before
+	it: slowing down gradually is cheap, a sudden change costs more (least at the map's own tempo
+	changes), and jumping half a beat costs twice. The tempo map found so far keeps the count at the
+	same level (quarter notes stay quarter notes) and decides where the notes leave it free. The
+	beats are then written as tempo changes, as few as follow them closely.
+	"""
+	t, w = _onset_lengths(notes)
+	t0 = float(tm.T[0])
+	keep = t >= t0 - FOLLOW_FRAME
+	t, w = t[keep], w[keep]
+	if len(t) < 16:
+		return tm
+	w[-1] = min(w[-1], float(np.median(w)))  # the last chord is held because the piece ends, wherever it falls
+	F = FOLLOW_FRAME
+	n = int((t[-1] - t0) / F) + 3
+	times = t0 + np.arange(n) * F
+	# what a beat earns on each frame: the notes starting near it...
+	x = (t - t0) / F
+	near = np.round(x).astype(int)[:, None] + np.arange(-3, 4)[None, :]
+	ok = (near >= 0) & (near < n)
+	gain = np.minimum(w / np.median(w), FOLLOW_WEIGHT)[:, None] * np.exp(
+		-(((near - x[:, None]) * F) ** 2) / (2 * FOLLOW_SPREAD**2)
+	)
+	earn = np.zeros(n)
+	np.add.at(earn, near[ok], gain[ok])
+	# ...and a little for being on a beat of the map so far, where the notes leave it open
+	# (only where the notes sit on the map's grid: in a slowdown it has fallen behind them)
+	q = tm.beats_at(t) / step
+	on = (np.abs(q - np.round(q)) < 0.15).astype(float)
+	edges = np.searchsorted(t, np.stack([times - FOLLOW_TRUST, times + FOLLOW_TRUST]))
+	cum = np.concatenate([[0.0], np.cumsum(on)])
+	count = edges[1] - edges[0]
+	fit = np.where(count > 0, (cum[edges[1]] - cum[edges[0]]) / np.maximum(count, 1), 1.0)
+	trust = np.clip((fit - 0.5) / 0.4, 0.0, 1.0)
+	b = tm.beats_at(times)
+	earn += FOLLOW_MAP * trust * np.exp(-((b - np.round(b)) ** 2) / (2 * 0.06**2))
+	period = 60.0 / tm.bpms_at(times) / F
+	d = np.arange(int(FOLLOW_BEATS[0] / F), int(FOLLOW_BEATS[1] / F) + 1)  # beat lengths in frames
+	D = len(d)
+	slack = 1.0 / np.minimum(d[:, None], d[None, :])  # a frame either way is only rounding
+	even = np.minimum(FOLLOW_EVEN * np.maximum(np.abs(np.log(d[:, None] / d[None, :])) - slack, 0) ** 2, FOLLOW_STEP)
+	# Viterbi: state (frame of a beat, length of the beat that ends there)
+	C = np.full((n, D), -np.inf, np.float32)
+	back = np.zeros((n, D), np.int16)
+	# where the map changes tempo, the music may well have changed it at a stroke
+	free = np.ones(n, np.float32)
+	for a in tm.T[1:]:
+		free[np.abs(times - a) < 60.0 / tm.bpms_at(np.array([a]))[0]] = FOLLOW_JUMP
+	C[0] = earn[0] - FOLLOW_LEVEL * np.log(d / period[0]) ** 2
+	rows = np.arange(D)
+	for i in range(1, n):
+		prev = i - d
+		valid = prev >= 0
+		if not valid.any():
+			continue
+		M = np.full((D, D), -np.inf, np.float32)
+		M[valid] = C[prev[valid]]
+		M -= free[i] * even
+		k = M.argmax(axis=1)
+		C[i] = M[rows, k] - FOLLOW_LEVEL * np.log(d / period[i]) ** 2 + earn[i]
+		back[i] = k
+	start = max(int(round(x[-1] - period[-1])), 0)  # the last beat: within a beat of the last note
+	i, k = np.unravel_index(int(np.argmax(C[start:])), C[start:].shape)
+	i += start
+	frames = [int(i)]
+	while i > 0:
+		i, k = i - d[k], back[i, k]
+		if i < 0:
+			break
+		frames.append(int(i))
+	if frames[-1] != 0 or len(frames) < 8:
+		return tm
+	beats = t0 + np.array(frames[::-1]) * F
+	# the map's own tempo changes, where the beats followed agree with them, stay anchors (and new
+	# sections for the bar lines); in between, as few anchors as follow the beats closely
+	length = np.gradient(beats)
+	seeds = []
+	for a in tm.T[1:]:
+		j = int(np.argmin(np.abs(beats - a)))
+		if abs(beats[j] - a) < 0.3 * length[j]:
+			seeds.append(j)
+	out = _fit_anchors(onset_times(notes), _beats_to_map(beats, float(tm.B[0]), seeds), step)
+	out.sections = [float(tm.B[0] + j) for j in seeds]
+	return out
+
+
+def _beats_to_map(beats: np.ndarray, b0: float, seeds: list[int]) -> TempoMap:
+	"""A tempo map through beat times: anchors at `seeds` (indices) and as many more as keep it within
+	FOLLOW_TOL beats of them. The beats are smoothed first (between the seeds, where the tempo may
+	change at a stroke): notes in a video are only timed to a frame."""
+	k = np.arange(len(beats), dtype=float)
+	beats = _smooth(beats, sorted({0, len(beats) - 1, *seeds}))
+	slope, at = np.polyfit(k, beats, 1)
+	if not seeds and np.max(np.abs(beats - (slope * k + at))) < FOLLOW_TOL * slope:
+		return TempoMap([at], [b0], 60.0 / slope)
+	length = np.gradient(beats)
+	keep = sorted({0, len(beats) - 1, *seeds})
+	while True:
+		idx = np.array(sorted(keep))
+		off = np.abs(beats - np.interp(k, k[idx], beats[idx])) / length
+		j = int(np.argmax(off))
+		if off[j] < FOLLOW_TOL:
+			break
+		keep.append(j)
+	idx = np.array(sorted(keep))
+	last = 60.0 / (beats[idx[-1]] - beats[idx[-2]]) * (idx[-1] - idx[-2])
+	return TempoMap(beats[idx[:-1]], b0 + k[idx[:-1]], last)
+
+
+def _smooth(beats: np.ndarray, breaks: list[int], reach: int = FOLLOW_SMOOTH) -> np.ndarray:
+	"""Each beat time from a straight line through the beats either side of it, not across `breaks`."""
+	out = beats.copy()
+	gaps = np.diff(beats)
+	for a, b in zip(breaks, breaks[1:]):
+		for i in range(a + 1, b):
+			lo, hi = max(a, i - reach), min(b, i + reach)
+			g = gaps[lo:hi]
+			if np.max(np.abs(np.log(g / np.median(g)))) > FOLLOW_STEADY:
+				continue  # the tempo is changing here, not just the notes a frame off
+			j = np.arange(lo, hi + 1)
+			out[i] = np.polyfit(j - i, beats[j], 1)[1]
+	return out
+
+
+def _onset_lengths(notes: list[Note], merge: float = 0.03) -> tuple[np.ndarray, np.ndarray]:
+	"""Onsets as `onset_times` gives them, each with the summed length of its notes (capped)."""
+	t: list[float] = []
+	w: list[float] = []
+	for n in sorted(notes, key=lambda n: n.start):
+		if not t or n.start - t[-1] > merge:
+			t.append(n.start)
+			w.append(0.0)
+		w[-1] += min(n.end - n.start, ACCENT_CAP)
+	return np.array(t), np.maximum(np.array(w), 1e-3)
 
 
 def _miss(x: np.ndarray, phase: float, ss: float) -> np.ndarray:
@@ -449,7 +619,8 @@ def find_bars(notes: list[Note], tm: TempoMap) -> list[tuple[float, int]]:
 	C = (S - S.mean(axis=1, keepdims=True)) / np.maximum(top, 1e-9)
 	S = np.maximum(C + 0.5 * np.roll(C, -BAR // 2, axis=1) - BAR_NOISE, 0.0)
 	S *= np.minimum(np.bincount(row, minlength=blocks) / 8, 1)[:, None]
-	for b in tm.B[1:]:  # a new tempo most often starts a new section, on a bar line
+	sections = list(tm.B[1:]) if tm.sections is None else tm.sections
+	for b in sections:  # a new tempo most often starts a new section, on a bar line
 		if abs(b - round(b)) < 1e-6 and 0 <= (round(b) - first) // BAR_BLOCK < blocks:
 			S[(round(b) - first) // BAR_BLOCK, round(b) % BAR] += SECTION_BONUS
 	# Viterbi over the blocks; the state is which beat (mod BAR) the bars start on
@@ -474,7 +645,7 @@ def find_bars(notes: list[Note], tm: TempoMap) -> list[tuple[float, int]]:
 			continue
 		# move the downbeat where the tempo changes, if it does near here (sections start on a bar)
 		at = first + j * BAR_BLOCK
-		near = [b for b in tm.B if abs(b - at) <= BAR_BLOCK]
+		near = [b for b in [tm.B[0], *sections] if abs(b - at) <= BAR_BLOCK]
 		if near:
 			at = int(np.ceil(min(near, key=lambda b: abs(b - at)) - 1e-9))
 		d = at + (q - at) % BAR  # the first new bar line
