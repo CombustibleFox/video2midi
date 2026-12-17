@@ -353,8 +353,8 @@ def _seams(
 	sparkles cover only part of a bar, and their outlines are grey.
 
 	A note name printed across a narrow bar has a dark outline that crosses the whole bar too,
-	but one side of it is the letters (`letters`, see _uneven), where a bar is even and solid
-	(`level`: the key's bar probability per row)."""
+	but it is uneven like them (`letters`, see _uneven), and one side of it is the letters,
+	where a bar is even and solid (`level`: the key's bar probability per row)."""
 	n = len(lab)
 	if lab.shape[1] == 0 or n < 3:
 		return np.zeros(n, bool)
@@ -380,6 +380,8 @@ def _seams(
 	seam &= same_hue
 	if letters is None or level is None or not seam.any():
 		return seam
+	# the line between two bars is even; the outline of letters follows their shapes
+	seam &= ~(letters | np.roll(letters, 1) | np.roll(letters, -1))
 	for sign in (-1, 1):
 		side = np.clip(rows[:, None] + sign * (width + 1 + np.arange(width + 1)), 0, n - 1)
 		seam &= (letters[side].mean(axis=1) < 0.5) & (np.median(level[side], axis=1) >= 0.7)

@@ -96,6 +96,7 @@ def test_note_names_on_the_bars_do_not_split_them(tmp_path) -> None:
 
 
 NAMED = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data', 'named_bars.npz')
+NAMED_720 = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data', 'named_bars_720.npz')
 
 
 def _bars_of(data, name: str) -> list[tuple[int, int]]:
@@ -121,6 +122,9 @@ def test_note_names_across_the_bars_do_not_cut_them() -> None:
 	# E5 struck again: the gap between its bars is background, though the named bar of the
 	# black key beside it reaches into half of its cells
 	assert len(_bars_of(data, 'e5')) == 2
+	# The same video at 720p: the name's outline is as dark as a border between bars, and the
+	# letters under it too faint to count on every row
+	assert len(_bars_of(np.load(NAMED_720), 'fs5')) == 1
 
 
 def test_video_without_falling_bars_is_refused(tmp_path) -> None:
