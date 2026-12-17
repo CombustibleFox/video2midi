@@ -23,7 +23,9 @@ Paste a YouTube link, or drop in a video file. YouTube changes often and older v
 yt-dlp (the downloader) stop working, so when a download fails the page offers to update
 yt-dlp and try again; the launchers also update it once it is a month old. If YouTube
 still refuses, save the video with any downloader, for example [yt-dlp](https://github.com/yt-dlp/yt-dlp):
-`yt-dlp -f "bv*[height<=720]" URL`. 720p is plenty.
+`yt-dlp -f "bv*[height<=1080]+ba/b" URL`. Downloads keep their sound when
+[ffmpeg](https://ffmpeg.org/download.html) is installed (YouTube serves the sound
+separately, and ffmpeg joins the two); without it, video2midi downloads the picture alone.
 
 ## Install by hand
 

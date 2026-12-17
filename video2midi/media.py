@@ -21,8 +21,14 @@ if TYPE_CHECKING:
 MAX_CLIP = 60.0  # seconds
 _NOWHERE = -(1 << 40)  # FrameReader: no frame read yet
 STALE_DAYS = 30  # YouTube changes often; older yt-dlp versions stop working
-# Video only; prefer H.264 so OpenCV can decode it without a transcode. 720p is plenty.
-FORMAT = 'bestvideo[height<=1080][vcodec^=avc1]/bestvideo[height<=1080]/best[height<=1080]/best'
+# Prefer H.264 so OpenCV can decode it without a transcode; up to 1080p. With ffmpeg the sound
+# is merged in (YouTube keeps it in a stream of its own); without it, a file with sound is
+# 360p at best, so the video alone is taken.
+VIDEO = 'bestvideo[height<=1080][vcodec^=avc1]/bestvideo[height<=1080]'
+FORMAT = f'{VIDEO}/best[height<=1080]/best'
+FORMAT_WITH_SOUND = (
+	'bestvideo[height<=1080][vcodec^=avc1]+bestaudio[ext=m4a]/bestvideo[height<=1080]+bestaudio/best[height<=1080]/best'
+)
 _NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)  # Windows: no console flashing up
 
 
@@ -116,7 +122,8 @@ def download(
 	"""
 	args = [
 		*('-m', 'yt_dlp', '--no-playlist', '--no-warnings', '--quiet', '--progress', '--newline', '--no-simulate'),
-		*('-f', FORMAT, '-o', os.path.join(folder, 'source.%(ext)s')),
+		*(('-f', FORMAT_WITH_SOUND, '--merge-output-format', 'mp4/mkv') if shutil.which('ffmpeg') else ('-f', FORMAT)),
+		*('-o', os.path.join(folder, 'source.%(ext)s')),
 		*('--print', 'before_dl:V2M-TITLE %(title)s'),
 		*(
 			'--progress-template',
@@ -193,7 +200,8 @@ def _explain(text: str) -> DownloadError:
 
 
 def ensure_readable(path: str) -> str:
-	"""A path OpenCV can decode: the video itself, or an H.264 copy made with ffmpeg."""
+	"""A path OpenCV can decode: the video itself, or an H.264 copy made with ffmpeg (with its
+	sound, if it has any)."""
 	cap = cv2.VideoCapture(path)
 	ok, _ = cap.read()
 	cap.release()
@@ -211,7 +219,7 @@ def ensure_readable(path: str) -> str:
 			'error',
 			'-i',
 			path,
-			'-an',
+			*('-map', '0:v:0', '-map', '0:a:0?', '-c:a', 'aac', '-b:a', '160k'),
 			'-c:v',
 			'libx264',
 			'-preset',
@@ -286,12 +294,14 @@ class FrameReader:
 
 
 def cut_clip(path: str, start: float, duration: float, out: str) -> str:
-	"""Write `duration` seconds of the video from `start`, without sound, to `out` (mp4)."""
+	"""Write `duration` seconds of the video from `start`, with its sound, to `out` (mp4). Without
+	ffmpeg the clip has no sound."""
 	duration = min(duration, MAX_CLIP)
 	if shutil.which('ffmpeg'):
 		r = subprocess.run(
 			[
-				*('ffmpeg', '-y', '-v', 'error', '-ss', f'{start:.3f}', '-i', path, '-t', f'{duration:.3f}', '-an'),
+				*('ffmpeg', '-y', '-v', 'error', '-ss', f'{start:.3f}', '-i', path, '-t', f'{duration:.3f}'),
+				*('-map', '0:v:0', '-map', '0:a:0?', '-c:a', 'aac', '-b:a', '160k'),
 				*(
 					'-c:v',
 					'libx264',

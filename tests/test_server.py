@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
+import subprocess
 import sys
 import threading
 import time
@@ -21,7 +23,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from synth import Scene, random_notes, render
 
 from video2midi import server as server_module
-from video2midi.media import version_age
+from video2midi.media import cut_clip, version_age
 from video2midi.midi import read_midi
 from video2midi.server import Jobs, Server
 
@@ -290,3 +292,24 @@ def test_download_from_a_link(server, fake_ytdlp) -> None:
 	assert 'The page needs to be reloaded. Your yt-dlp (2020.01.01) is' in job['error']
 	_, info = call(server, 'GET', '/api/ytdlp')
 	assert info['version'] == '2020.01.01'
+
+
+@pytest.mark.skipif(not shutil.which('ffmpeg'), reason='needs ffmpeg')
+def test_clips_keep_the_sound(tmp_path) -> None:
+	# a video with a sound track, as yt-dlp merges it in: the clip of it has one too
+	src = str(tmp_path / 'with_sound.mp4')
+	subprocess.run(
+		[
+			*('ffmpeg', '-y', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc=size=320x240:rate=30:duration=4'),
+			*('-f', 'lavfi', '-i', 'sine=frequency=440:duration=4', '-c:v', 'libx264', '-c:a', 'aac', '-shortest', src),
+		],
+		check=True,
+	)
+	out = cut_clip(src, 1.0, 2.0, str(tmp_path / 'clip.mp4'))
+	streams = subprocess.run(
+		['ffprobe', '-v', 'error', '-show_entries', 'stream=codec_type', '-of', 'csv=p=0', out],
+		capture_output=True,
+		text=True,
+		check=True,
+	).stdout.split()
+	assert streams.count('video') == 1 and streams.count('audio') == 1
