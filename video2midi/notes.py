@@ -454,7 +454,9 @@ def detect(roll: Roll, kb: Keyboard, settings: Settings, info: dict | None = Non
 	owns = [_own_cells(geo.cover[k], key.black) for k, key in enumerate(kb.keys)]
 	lights = _key_lights(roll, states, info)
 	found: list[tuple[int, int, int, bool, np.ndarray]] = []  # key, rows, looks like a glow, colour
-	for k, key in enumerate(kb.keys):
+	keyed = []  # per key: its bar probability per row, short bars under names, bars, letters
+	dark_cuts: set[tuple[int, int]] = set()  # (key, row) where a bar was cut as its key went dark
+	for k in range(len(kb.keys)):
 		own = owns[k]
 		level = p[:, own].mean(axis=1)
 		letters = _uneven(lab[:, own, 0], level)
@@ -462,7 +464,23 @@ def detect(roll: Roll, kb: Keyboard, settings: Settings, info: dict | None = Non
 		named = _named_short(k, states, level, letters, geo.cover, own, min_rows, 2 * letter_rows) if letter_rows else None
 		pieces = _segments(states[:, k], level, seam, min_rows, letters, p[:, own], seam_rows, letter_rows, named)
 		if lights is not None:
+			starts = {a for a, _, _ in pieces}
 			pieces = [x for a, b, joined in pieces for x in _cut_where_dark(a, b, joined, k, lights, level, min_rows)]
+			dark_cuts |= {(k, a) for a, _, _ in pieces if a not in starts}
+		keyed.append((level, named, pieces, letters))
+	if lights is not None:
+		_rejoin_lit(
+			[pieces for _, _, pieces, _ in keyed],
+			lights,
+			int(round(LIGHTS_SPAN / roll.step)),
+			info,
+			[letters for *_, letters in keyed],
+			letter_rows,
+			dark_cuts,
+		)
+	for k, key in enumerate(kb.keys):
+		own = owns[k]
+		level, named, pieces, _ = keyed[k]
 		for a, b, joined in pieces:
 			# a bar starts abruptly; a glow, a light or a picture in the background fades in
 			if (
@@ -503,12 +521,15 @@ def detect(roll: Roll, kb: Keyboard, settings: Settings, info: dict | None = Non
 class _Lit:
 	rows: np.ndarray  # (frames,) roll row each frame of the keys shows
 	dark: np.ndarray  # (frames, keys) the key plainly not lit
+	bright: np.ndarray  # (frames, keys) the key plainly lit
 	usable: np.ndarray  # (keys,) keys seen both lit and unlit
 	frame: float  # rows from one frame to the next
 
 
 LIGHTS_AGREE = 0.9  # the keys' lights are used where they agree this well with the bars
 LIGHTS_DIP = 0.15  # and cut a bar only where it dims at least this much
+LIGHTS_RELEASE = 0.9  # bars a key's light stays on across are joined where repeats show this often
+LIGHTS_SPAN = 0.5  # seconds: the longest gap between two bars a key's light can join them across
 
 
 def _key_lights(roll: Roll, states: np.ndarray, info: dict) -> _Lit | None:
@@ -570,7 +591,7 @@ def _key_lights(roll: Roll, states: np.ndarray, info: dict) -> _Lit | None:
 	info['lights'] = round(agree, 3)
 	if agree < LIGHTS_AGREE:
 		return None
-	return _Lit(at + shift, dist < 0.3 * lit[None], usable, frame_rows)
+	return _Lit(at + shift, dist < 0.3 * lit[None], dist > 0.5 * lit[None], usable, frame_rows)
 
 
 def _cut_where_dark(
@@ -580,7 +601,8 @@ def _cut_where_dark(
 	two notes whose bars run into each other. The cut is the gap between the bars: the least lit
 	rows between the frames that show the key lit (`level`: the key's bar probability per row),
 	which must be a little dimmer than the bar. Each piece keeps at least `shortest` rows, and a
-	frame and a half: the frames cannot show a shorter one."""
+	frame and a half: the frames cannot show a shorter one. A key struck again as its bar starts
+	or ends may flicker there: the bar's own ends explain that."""
 	if not lights.usable[k]:
 		return [(a, b, joined)]
 	inside = np.flatnonzero((lights.rows >= a) & (lights.rows < b))
@@ -593,6 +615,8 @@ def _cut_where_dark(
 	shortest = max(shortest, int(np.ceil(1.5 * lights.frame)))
 	for s, e in zip(ends[::2], ends[1::2]):
 		if s == 0 or e == len(dark):  # at the bar's ends: it starts or ends there
+			continue
+		if lights.rows[inside[s]] - a < lights.frame or b - lights.rows[inside[e - 1]] < lights.frame:
 			continue
 		# the key goes dark a little before its bar ends, and may light again a frame before
 		# the next one starts
@@ -615,6 +639,78 @@ def _cut_where_dark(
 		start, first = c1, True
 	out.append((start, b, first))
 	return out
+
+
+def _rejoin_lit(
+	pieces: list[list[tuple[int, int, bool]]],
+	lights: _Lit,
+	span: int,
+	info: dict,
+	letters: list[np.ndarray] | None = None,
+	name_rows: int = 0,
+	keep: set[tuple[int, int]] | None = None,
+) -> None:
+	"""Join (in place) two bars of a key less than `span` rows apart where its light stays on
+	all along: one bar cut in two by something drawn on it (or hidden under a name wider than
+	it), not a note struck again. Only in videos whose keys go dark between nearly all of the
+	bars that meet or nearly (LIGHTS_RELEASE): some renderers keep a key lit when it is struck
+	again. Where the bars carry names (`letters`: rows of each key that look like letters; a
+	name is about `name_rows` tall), not where the bar after the cut starts with one.
+	`pieces`: each key's bars, as _segments returns them; bars starting at `keep` (key, row)
+	were cut where the key went dark, and stay apart."""
+	near = 1.5 * lights.frame
+	pairs = []  # key, which bar, the bars meet, the light went out, the light stayed on
+	for k, bars in enumerate(pieces):
+		if not lights.usable[k]:
+			continue
+		for i in range(len(bars) - 1):
+			end, start = bars[i][1], bars[i + 1][0]
+			if start - end > max(span, near) or (keep and (k, start) in keep):
+				continue
+			seen = (lights.rows >= end - near) & (lights.rows < start + near)
+			# around the gap (a key's light is a frame or so off its bar), but not the key's
+			# release before it: where the bar before this one starts soon after another ends,
+			# the key goes dark there, and a frame or two late (so it may show in the gap after
+			# a short first piece)
+			first = bars[i][0]
+			released = first + 2.5 * lights.frame if i > 0 and first - bars[i - 1][1] <= span else -np.inf
+			gap = (lights.rows >= max(end - near, released)) & (lights.rows < start + near)
+			if seen.sum() < 2:
+				continue
+			# nothing left to see but the release: lit, if what comes before is a sliver of a bar
+			lit = bool(lights.bright[gap, k].all()) if gap.any() else end - first < name_rows
+			pairs.append((k, i, start - end <= near, bool(lights.dark[seen, k].any()), lit))
+	meeting = [out for _, _, meet, out, _ in pairs if meet]
+	if len(meeting) < 20:
+		return
+	released = float(np.mean(meeting))
+	info['released'] = round(released, 3)
+	if released < LIGHTS_RELEASE:
+		return
+	joins: dict[int, set[int]] = {}
+	for k, i, _, _, on in pairs:
+		if not on:
+			continue
+		if letters is not None and name_rows:
+			# a name is printed where a bar starts: one just after the cut is a new bar's (a note
+			# struck again as the last one ends, when a key's light may not go out); one just
+			# before it is the bar's own, whose outline cut it. A sliver shorter than a name is
+			# the end of a bar below its name, not a bar of its own.
+			first, end, start = pieces[k][i][0], pieces[k][i][1], pieces[k][i + 1][0]
+			before = float(letters[k][max(0, end - name_rows) : end].mean())
+			after = float(letters[k][start : start + name_rows].mean())
+			if before < after and end - first >= name_rows:
+				continue
+		joins.setdefault(k, set()).add(i)
+	for k, which in joins.items():
+		merged = [list(pieces[k][0])]
+		for i in range(1, len(pieces[k])):
+			if i - 1 in which:
+				merged[-1][1] = pieces[k][i][1]
+			else:
+				merged.append(list(pieces[k][i]))
+		pieces[k][:] = [(a, b, joined) for a, b, joined in merged]
+	info['rejoined'] = sum(len(v) for v in joins.values())
 
 
 def _named_short(

@@ -25,6 +25,7 @@ from video2midi.notes import (
 	_key_lights,
 	_Lit,
 	_named_short,
+	_rejoin_lit,
 	_seams,
 	_segments,
 	_uneven,
@@ -261,7 +262,7 @@ def _lit(dark_rows: list[tuple[int, int]], n: int = 200) -> _Lit:
 	dark = np.zeros((len(rows), 1), bool)
 	for a, b in dark_rows:
 		dark[(rows >= a) & (rows < b), 0] = True
-	return _Lit(rows, dark, np.array([True]), 8.0)
+	return _Lit(rows, dark, ~dark, np.array([True]), 8.0)
 
 
 def test_a_key_going_dark_cuts_its_bar() -> None:
@@ -303,3 +304,34 @@ def test_key_lights_are_used_only_where_they_follow_the_bars() -> None:
 	# hands over the keys: lights that come and go regardless of the bars are not used
 	random = np.where(rng.random((len(times), keys, 1)) < 0.3, lit, unlit)
 	assert _key_lights(roll(random), states, {}) is None
+
+
+def _lights(lit: np.ndarray) -> _Lit:
+	"""Lights of one key, a frame every 8 rows: lit, dark or neither (`lit`: 1, 0 or 0.5)."""
+	return _Lit(np.arange(len(lit)) * 8.0, (lit == 0)[:, None], (lit == 1)[:, None], np.array([True]), 8.0)
+
+
+def test_bars_a_lit_key_runs_across_are_one_note() -> None:
+	# 30 repeats, each with the key going dark between its bars: the keys are let go between
+	# repeats in this video. Then a bar cut in two where the key stays lit all along.
+	lit = np.ones(400)
+	bars = []
+	for i in range(30):
+		bars.append((i * 80, i * 80 + 76, i > 0))
+		lit[(i * 80 + 76) // 8 + 1] = 0
+	bars += [(2400, 2500, False), (2501, 2700, True)]
+	pieces = [list(bars)]
+	info: dict = {}
+	_rejoin_lit(pieces, _lights(lit), 125, info)
+	assert info['released'] > 0.9 and len(pieces[0]) == 31 and pieces[0][-1][:2] == (2400, 2700)
+	# but not where the bar after the cut starts with a name: a note struck again just as the
+	# last one ends, when the key may not go dark
+	letters = np.zeros(2800, bool)
+	letters[2501:2520] = True
+	pieces = [list(bars)]
+	_rejoin_lit(pieces, _lights(lit), 125, {}, [letters], 30)
+	assert len(pieces[0]) == 32
+	# nor in a video whose keys stay lit when struck again
+	pieces = [list(bars)]
+	_rejoin_lit(pieces, _lights(np.ones(400)), 125, info := {})
+	assert len(pieces[0]) == 32 and info['released'] == 0.0
