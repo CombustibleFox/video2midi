@@ -166,6 +166,7 @@ PRICE = 0.3  # share of a bar's area that must be explained for its key to be on
 PRICE_BLACK = PRICE
 GLOW_SHARE = 0.5  # a note whose bar is mostly another bar's glow is dropped
 BACKGROUND = 0.15  # bar probability below which a row of a key is background
+GAP_LEVEL = 0.1  # a note name can dim a bar to nearly this; the gap between two bars is darker
 SAME_BAR = 5.0  # colour difference (CIE Lab) below which two cells show the same bar
 
 
@@ -328,7 +329,7 @@ def _lettered(gap: slice, level: np.ndarray, letters: np.ndarray | None, cells: 
 	"""Whether a gap between two runs of a key is a note name printed on one bar (see _segments)."""
 	if letters is None or cells is None or not letters[max(0, gap.start - near) : gap.stop + near].any():
 		return False
-	return level[gap].min() >= BACKGROUND and cells[gap].max(axis=0).min() >= BACKGROUND
+	return level[gap].min() >= GAP_LEVEL and cells[gap].max(axis=0).min() >= BACKGROUND
 
 
 def _uneven(light: np.ndarray, level: np.ndarray) -> np.ndarray:

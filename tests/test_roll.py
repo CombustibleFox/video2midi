@@ -96,6 +96,7 @@ def test_note_names_on_the_bars_do_not_split_them(tmp_path) -> None:
 
 
 NAMED = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data', 'named_bars.npz')
+NAMED_DIM = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data', 'named_bars_dim.npz')
 NAMED_720 = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data', 'named_bars_720.npz')
 
 
@@ -125,6 +126,9 @@ def test_note_names_across_the_bars_do_not_cut_them() -> None:
 	# The same video at 720p: the name's outline is as dark as a border between bars, and the
 	# letters under it too faint to count on every row
 	assert len(_bars_of(np.load(NAMED_720), 'fs5')) == 1
+	# Later in the same video, where brighter bars elsewhere make this one look dimmer: the name
+	# leaves little of a short bar
+	assert len(_bars_of(np.load(NAMED_DIM), 'fs4')) == 1
 
 
 def test_video_without_falling_bars_is_refused(tmp_path) -> None:
