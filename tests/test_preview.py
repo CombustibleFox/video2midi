@@ -42,6 +42,20 @@ def test_preview_follows_the_conversion(tmp_path, monkeypatch) -> None:
 	assert live.jpeg()[:2] == b'\xff\xd8'
 
 
+def test_preview_ignores_sparks(tmp_path) -> None:
+	# sparks and a flare around the keys being played light the lanes beside them, but they do
+	# not fall with the bars
+	scene = Scene(duration=8.0, sparks=True)
+	scene.notes = random_notes(scene, 40, seed=3)
+	video = str(tmp_path / 'v.mp4')
+	render(scene, video)
+	live = LivePreview()
+	convert(video, str(tmp_path / 'o.mid'), Options(trim=False), log=lambda _: None, live=live)
+	notes = live.notes()
+	found = sum(any(p == n[0] and abs(s - n[1]) < 0.05 for n in notes) for p, s, _, _ in scene.notes)
+	assert found >= len(scene.notes) - 5 and len(notes) <= found + 2
+
+
 def test_live_endpoints(server, tmp_path, monkeypatch) -> None:  # noqa: F811
 	monkeypatch.setattr(preview, 'MIN_INTERVAL', 0.02)
 	scene = Scene(duration=12.0)

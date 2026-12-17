@@ -1,8 +1,10 @@
 """A rough, running picture of a conversion while it reads the video, for the live view.
 
 Every frame read is looked at just above the keyboard, at the bottom of the band where the
-falling bars are seen clearly: a key whose lane there differs plainly from the rest of that
-row has a bar about to reach it. Runs of such frames are shown as notes. The final notes come
+falling bars are seen clearly: a key whose lane there differs plainly from the empty picture
+(the median of frames spread over the video) and from the rest of the row has a bar about to
+reach it, if its lane was lit higher up too when that bar was there. Glow and sparks around
+the keys being played light other lanes, but they do not fall with the bars. Runs of such frames are shown as notes. The final notes come
 from the whole rebuilt roll (roll.py, notes.py) once the video is read; these are only a
 preview of them.
 """
@@ -11,6 +13,7 @@ from __future__ import annotations
 
 import threading
 import time
+from collections import deque
 from typing import TYPE_CHECKING
 
 import cv2
@@ -25,8 +28,12 @@ if TYPE_CHECKING:
 WARMUP = 1.0  # seconds of video before the first notes are shown
 MIN_INTERVAL = 0.4  # seconds between refreshes
 FRAME_WIDTH = 640  # the picture of the current frame is scaled down to this
-LIT = 25.0  # colour distance from the rest of the row that counts as a bar
+LIT = 25.0  # colour distance from the empty picture that starts a bar
+HOLD = 12.0  # and that keeps one going: a note's name drawn on its bar dims it
 MIN_DURATION = 0.04
+RISE = (
+	2.5  # white keys' widths between the rows looked at and those higher up  # white keys' widths above the bottom of the band
+)
 
 
 def _hex(bgr: np.ndarray) -> str:
@@ -59,6 +66,10 @@ class LivePreview:
 		self._x1 = np.zeros(0, int)
 		self._black = np.zeros(0, bool)
 		self._white_beside: list[list[int]] = []
+		self._high = np.zeros(0, int)  # rows higher up that the same bars passed through earlier
+		self._delay = 0.0  # seconds a bar takes from there to self._rows
+		self._passed: deque[tuple[float, np.ndarray]] = deque()  # (time, keys lit higher up)
+		self._empty = np.zeros((2, 0, 3), np.float32)  # each lane's colour with no bar in it, low and high
 
 	def begin(self, kb: Keyboard, scene: Scene, start: float, end: float) -> None:
 		self.kb = kb
@@ -66,8 +77,15 @@ class LivePreview:
 		y0, y1 = scene.band
 		y = max(y0, y1 - 4)
 		self._rows = np.arange(max(y0, y - 2), y + 1)
+		# glow and sparks where bars reach the keys spill into other lanes, and rise: what is lit
+		# here only counts if it was lit higher up too, when a bar falling there would have been
+		high = max(y0 + 2, y - int(max(4, RISE * kb.white_width)))
+		self._high = np.arange(max(y0, high - 2), high + 1)
+		speed = max(scene.speed, 1e-6)
+		self._delay = float(self._rows.mean() - self._high.mean()) / speed
+		self._passed = deque()
 		# a bar seen there reaches the keys this much later
-		self._lead = (scene.hit - float(self._rows.mean())) / max(scene.speed, 1e-6)
+		self._lead = (scene.hit - float(self._rows.mean())) / speed
 		# a black key's middle; a white key's part between the black keys beside it
 		x0, x1 = [], []
 		keys = kb.keys
@@ -92,6 +110,7 @@ class LivePreview:
 			[j for j in (i - 1, i + 1) if 0 <= j < len(keys) and not keys[j].black] if k.black else []
 			for i, k in enumerate(keys)
 		]
+		self._empty = np.stack([self._lanes(scene.image, rows) for rows in (self._rows, self._high)])
 		self._lit = np.zeros(len(kb.keys), bool)
 		self._open = {}
 		self._wall0 = time.monotonic()
@@ -101,21 +120,16 @@ class LivePreview:
 		"""One frame read (shown at video time t)."""
 		if self.kb is None:
 			return
-		strip = frame[self._rows].astype(np.float32).mean(axis=0)  # (width, 3)
-		cs = np.concatenate((np.zeros((1, 3), np.float32), np.cumsum(strip, axis=0)))
-		x1 = np.minimum(self._x1, len(strip))
-		x0 = np.minimum(self._x0, x1 - 1)
-		bgr = (cs[x1] - cs[x0]) / (x1 - x0)[:, None]
-		lab = to_lab(bgr.astype(np.uint8)[None])[0]
-		d = np.linalg.norm(lab - np.median(lab, axis=0), axis=1)
-		lit = d > LIT
-		# a black key's lane lies over the white keys' bars: lit only in a colour of its own
-		for k in np.flatnonzero(lit & self._black):
-			# (the same colour, or a mix of that bar and the background: the edge of it)
-			if any(lit[j] and (np.linalg.norm(lab[k] - lab[j]) < LIT or d[k] < 0.75 * d[j]) for j in self._white_beside[k]):
-				lit[k] = False
-		if lit.mean() > 0.5:  # a flash or a cut, not bars
-			lit[:] = False
+		with self._lock:
+			held = np.zeros(len(self.kb.keys), bool)
+			held[list(self._open)] = True
+		bgr, lit = self._bars(frame, self._rows, self._empty[0], held)
+		_, high = self._bars(frame, self._high, self._empty[1], self._passed[-1][1] if self._passed else held)
+		self._passed.append((t, high))
+		while len(self._passed) > 1 and self._passed[1][0] <= t - self._delay:
+			self._passed.popleft()
+		# (frames on either side of when the bar was there)
+		lit &= self._passed[0][1] | self._passed[min(1, len(self._passed) - 1)][1]
 		tau = t + self._lead
 		with self._lock:
 			self.time = t
@@ -136,6 +150,35 @@ class LivePreview:
 		if now >= self._next and t - self.start >= WARMUP:
 			self.refresh()
 			self._next = now + MIN_INTERVAL
+
+	def _bars(self, frame: np.ndarray, rows: np.ndarray, empty: np.ndarray, held: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+		"""Each key's lane colour (BGR) in these rows, and whether a bar is in it."""
+		bgr = self._colours(frame, rows)
+		lab = to_lab(bgr.astype(np.uint8)[None])[0]
+		# unlike both the empty picture (guide lines and shading behind the bars are not bars) and
+		# most of the row (nor is a background that changes during the video)
+		d = np.minimum(np.linalg.norm(lab - empty, axis=1), np.linalg.norm(lab - np.median(lab, axis=0), axis=1))
+		lit = (d > LIT) | (held & (d > HOLD))
+		# a black key's lane lies over the white keys' bars: lit only in a colour of its own
+		# (once its note has begun, the glow of its own bar lights the white lanes beside it)
+		for k in np.flatnonzero(lit & self._black & ~held):
+			# (the same colour, or a mix of that bar and the background: the edge of it)
+			if any(lit[j] and (np.linalg.norm(lab[k] - lab[j]) < LIT or d[k] < 0.75 * d[j]) for j in self._white_beside[k]):
+				lit[k] = False
+		if lit.mean() > 0.5:  # a flash or a cut, not bars
+			lit[:] = False
+		return bgr, lit
+
+	def _colours(self, frame: np.ndarray, rows: np.ndarray) -> np.ndarray:
+		"""Mean BGR colour of each key's lane in these rows."""
+		strip = frame[rows].astype(np.float32).mean(axis=0)  # (width, 3)
+		cs = np.concatenate((np.zeros((1, 3), np.float32), np.cumsum(strip, axis=0)))
+		x1 = np.minimum(self._x1, len(strip))
+		x0 = np.minimum(self._x0, x1 - 1)
+		return (cs[x1] - cs[x0]) / (x1 - x0)[:, None]
+
+	def _lanes(self, image: np.ndarray, rows: np.ndarray) -> np.ndarray:
+		return to_lab(self._colours(image, rows).astype(np.uint8)[None])[0]
 
 	def finish(self) -> None:
 		"""The whole video has been read."""
