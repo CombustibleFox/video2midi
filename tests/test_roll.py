@@ -18,9 +18,12 @@ from video2midi.notes import (
 	Note,
 	Settings,
 	_by_shade,
+	_cut_where_dark,
 	_drop_bursts,
 	_fill_outlines,
 	_halo,
+	_key_lights,
+	_Lit,
 	_named_short,
 	_seams,
 	_segments,
@@ -28,6 +31,7 @@ from video2midi.notes import (
 	assign_tracks,
 	to_lab,
 )
+from video2midi.roll import Lights, Roll
 from video2midi.scene import analyse
 from video2midi.video import Video
 
@@ -249,3 +253,53 @@ def test_hands_follow_a_change_of_colours() -> None:
 	assign_tracks(notes, Settings(), info)
 	assert info['tracks'] == 'colours change 1 times'
 	assert all(n.track == (0 if n.pitch < 60 else 1) for n in notes)
+
+
+def _lit(dark_rows: list[tuple[int, int]], n: int = 200) -> _Lit:
+	"""One key's lights, a frame every 8 rows, dark in the given rows and lit elsewhere."""
+	rows = np.arange(0, n, 8.0)
+	dark = np.zeros((len(rows), 1), bool)
+	for a, b in dark_rows:
+		dark[(rows >= a) & (rows < b), 0] = True
+	return _Lit(rows, dark, np.array([True]), 8.0)
+
+
+def test_a_key_going_dark_cuts_its_bar() -> None:
+	# two bars of a key run into each other: the line between them is too faint to cut them
+	# (a note name's outline looks the same), but the key goes dark there
+	level = np.ones(200)
+	level[98:102] = 0.6
+	pieces = _cut_where_dark(0, 200, False, 0, _lit([(95, 105)]), level, 4)
+	assert [(a, b) for a, b, _ in pieces] == [(0, 98), (102, 200)]
+	assert [joined for *_, joined in pieces] == [False, True]
+	# no dimmer rows where the key is dark: a hand over the key, not a gap between two bars
+	assert len(_cut_where_dark(0, 200, False, 0, _lit([(95, 105)]), np.ones(200), 4)) == 1
+	# dark at the bar's ends: the key lights a little after its bar starts and before it ends
+	assert len(_cut_where_dark(0, 200, False, 0, _lit([(0, 10), (190, 200)]), level, 4)) == 1
+
+
+def test_key_lights_are_used_only_where_they_follow_the_bars() -> None:
+	rng = np.random.default_rng(6)
+	step, keys, rows = 0.004, 12, 15000
+	states = np.zeros((rows, keys), bool)
+	for k in range(keys):
+		for start in rng.integers(0, rows - 300, 25):
+			states[start : start + rng.integers(40, 300), k] = True
+	times = np.arange(0, rows * step, 1 / 30)
+	at = np.clip(np.round(times / step).astype(int), 0, rows - 1)
+	unlit, lit = np.array([235, 235, 235], np.uint8), np.array([80, 200, 90], np.uint8)
+
+	def roll(colors: np.ndarray) -> Roll:
+		blank = np.zeros((rows, 1, 3), np.uint8)
+		return Roll(step, 0.0, blank, np.full(rows, 9), np.arange(2.0), Lights(times, colors))
+
+	# the keys light 3 frames before the bars reach them: found and allowed for
+	early = np.clip(np.round((times + 0.1) / step).astype(int), 0, rows - 1)
+	follows = np.where(states[early][..., None], lit, unlit)
+	info: dict = {}
+	found = _key_lights(roll(follows), states, info)
+	assert found is not None and info['lights'] > 0.95
+	assert abs(np.median(found.rows - at) - 0.1 / step) <= 2
+	# hands over the keys: lights that come and go regardless of the bars are not used
+	random = np.where(rng.random((len(times), keys, 1)) < 0.3, lit, unlit)
+	assert _key_lights(roll(random), states, {}) is None

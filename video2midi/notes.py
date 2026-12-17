@@ -452,6 +452,7 @@ def detect(roll: Roll, kb: Keyboard, settings: Settings, info: dict | None = Non
 	notes: list[Note] = []
 	times = roll.times
 	owns = [_own_cells(geo.cover[k], key.black) for k, key in enumerate(kb.keys)]
+	lights = _key_lights(roll, states, info)
 	found: list[tuple[int, int, int, bool, np.ndarray]] = []  # key, rows, looks like a glow, colour
 	for k, key in enumerate(kb.keys):
 		own = owns[k]
@@ -459,7 +460,10 @@ def detect(roll: Roll, kb: Keyboard, settings: Settings, info: dict | None = Non
 		letters = _uneven(lab[:, own, 0], level)
 		seam = _seams(lab[:, own], seam_rows, letters, level, cells=p[:, own])
 		named = _named_short(k, states, level, letters, geo.cover, own, min_rows, 2 * letter_rows) if letter_rows else None
-		for a, b, joined in _segments(states[:, k], level, seam, min_rows, letters, p[:, own], seam_rows, letter_rows, named):
+		pieces = _segments(states[:, k], level, seam, min_rows, letters, p[:, own], seam_rows, letter_rows, named)
+		if lights is not None:
+			pieces = [x for a, b, joined in pieces for x in _cut_where_dark(a, b, joined, k, lights, level, min_rows)]
+		for a, b, joined in pieces:
 			# a bar starts abruptly; a glow, a light or a picture in the background fades in
 			if (
 				not joined
@@ -493,6 +497,124 @@ def detect(roll: Roll, kb: Keyboard, settings: Settings, info: dict | None = Non
 	notes = _drop_bursts(notes, info)
 	_together(notes, 2.0 * roll.step)
 	return notes
+
+
+@dataclass
+class _Lit:
+	rows: np.ndarray  # (frames,) roll row each frame of the keys shows
+	dark: np.ndarray  # (frames, keys) the key plainly not lit
+	usable: np.ndarray  # (keys,) keys seen both lit and unlit
+	frame: float  # rows from one frame to the next
+
+
+LIGHTS_AGREE = 0.9  # the keys' lights are used where they agree this well with the bars
+LIGHTS_DIP = 0.15  # and cut a bar only where it dims at least this much
+
+
+def _key_lights(roll: Roll, states: np.ndarray, info: dict) -> _Lit | None:
+	"""Where each key is plainly dark, frame by frame, if the keys light up with their notes.
+
+	Most videos light a key while its note plays, and let it go dark, if only for a frame,
+	before it is struck again, so a key going dark in the middle of a bar shows two notes (see
+	_cut_where_dark). The lights are lined up with the bars (`states`, which keys' bars are on
+	in each row) and used only where they agree with them: keys hidden by hands, or not lit at
+	all, do not."""
+	lights = getattr(roll, 'lights', None)
+	if lights is None or len(lights.times) < 30 or not states.any():
+		return None
+	n = len(states)
+	lab = to_lab(lights.colors).astype(np.float32)  # (frames, keys, 3)
+	at = (lights.times - roll.t0) / roll.step
+	seen = (at >= 0) & (at <= n - 1)
+	if seen.sum() < 30:
+		return None
+	lab, at = lab[seen], at[seen]
+	frame_rows = float(np.median(np.diff(at))) if len(at) > 1 else 1.0
+
+	def on_at(shift: float) -> np.ndarray:
+		return states[np.clip(np.round(at + shift).astype(int), 0, n - 1)]
+
+	def looks(on: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+		"""distance of each key's look from its unlit look, how far its lit look is, usable keys"""
+		off_n, on_n = (~on).sum(axis=0), on.sum(axis=0)
+		idle = np.zeros((lab.shape[1], 3), np.float32)
+		for j in np.flatnonzero(off_n > 0):
+			idle[j] = np.median(lab[~on[:, j], j], axis=0)
+		dist = np.linalg.norm(lab - idle[None], axis=2)
+		lit = np.array([np.median(dist[on[:, j], j]) if on_n[j] else 0.0 for j in range(lab.shape[1])])
+		return dist, lit, (on_n >= 5) & (off_n >= 5) & (lit >= 15)
+
+	def agreement(on: np.ndarray, dist: np.ndarray, lit: np.ndarray, usable: np.ndarray, ends: bool = True) -> float:
+		"""share of the frames lit or with a bar that are both; without the frames at the bars'
+		ends unless `ends` (a key's light comes and goes a frame or so from them)"""
+		shown = (dist > 0.5 * lit[None])[:, usable]
+		on = on[:, usable]
+		if not ends:
+			change = np.zeros(on.shape, bool)
+			change[1:] |= on[1:] != on[:-1]
+			change[:-1] |= change[1:].copy()
+			shown, on = shown & ~change, on & ~change
+		either = (shown | on).sum()
+		return float((shown & on).sum() / either) if either else 0.0
+
+	dist, lit, usable = looks(on_at(0.0))
+	if not usable.any():
+		return None
+	reach = int(np.ceil(0.3 / roll.step))  # look up to 0.3 s either way
+	step = max(1, int(round(frame_rows / 4)))
+	scores = {s: agreement(on_at(s), dist, lit, usable) for s in range(-reach, reach + 1, step)}
+	shift = max(scores, key=scores.get)
+	on = on_at(shift)
+	dist, lit, usable = looks(on)
+	agree = agreement(on, dist, lit, usable, ends=False)
+	info['lights'] = round(agree, 3)
+	if agree < LIGHTS_AGREE:
+		return None
+	return _Lit(at + shift, dist < 0.3 * lit[None], usable, frame_rows)
+
+
+def _cut_where_dark(
+	a: int, b: int, joined: bool, k: int, lights: _Lit, level: np.ndarray, shortest: int
+) -> list[tuple[int, int, bool]]:
+	"""Cut a bar of key k (rows a to b) where the key goes dark while lit before and after:
+	two notes whose bars run into each other. The cut is the gap between the bars: the least lit
+	rows between the frames that show the key lit (`level`: the key's bar probability per row),
+	which must be a little dimmer than the bar. Each piece keeps at least `shortest` rows, and a
+	frame and a half: the frames cannot show a shorter one."""
+	if not lights.usable[k]:
+		return [(a, b, joined)]
+	inside = np.flatnonzero((lights.rows >= a) & (lights.rows < b))
+	if len(inside) < 3:
+		return [(a, b, joined)]
+	dark = lights.dark[inside, k].astype(np.int8)
+	ends = np.flatnonzero(np.diff(np.concatenate(([0], dark, [0]))))
+	out, start, first = [], a, joined
+	bar = float(np.median(level[a:b]))
+	shortest = max(shortest, int(np.ceil(1.5 * lights.frame)))
+	for s, e in zip(ends[::2], ends[1::2]):
+		if s == 0 or e == len(dark):  # at the bar's ends: it starts or ends there
+			continue
+		# the key goes dark a little before its bar ends, and may light again a frame before
+		# the next one starts
+		w0 = max(start + shortest, int(np.ceil(lights.rows[inside[s - 1]])))
+		after = inside[e + 1] if e + 1 < len(inside) else inside[e]
+		w1 = min(b - shortest, int(lights.rows[after]) + 1)
+		if w1 <= w0:
+			continue
+		r = w0 + int(np.argmin(level[w0:w1]))
+		if level[r] > bar - LIGHTS_DIP:  # no gap in the bar: a hand over the key, or a flicker
+			continue
+		c0, c1 = r, r + 1  # widen to the whole gap
+		while c0 > w0 and level[c0 - 1] <= level[r] + 0.1:
+			c0 -= 1
+		while c1 < w1 and level[c1] <= level[r] + 0.1:
+			c1 += 1
+		if c0 - start < shortest:
+			continue
+		out.append((start, c0, first))
+		start, first = c1, True
+	out.append((start, b, first))
+	return out
 
 
 def _named_short(

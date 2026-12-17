@@ -9,6 +9,9 @@ outvoted, and what remains is a clean roll with one row per pixel the bars fall.
 
 The roll is sampled in narrow cells across the keyboard (CELLS per white key), fine enough to
 see where each bar begins and ends; notes.py works out from them which keys' bars are there.
+
+The keys themselves are sampled too, in every frame (Lights): most videos light a key while its
+note plays and let it go dark, if only for a frame, before it is struck again.
 """
 
 from __future__ import annotations
@@ -32,12 +35,21 @@ SLOTS = 32  # looks kept per moment of the roll
 
 
 @dataclass
+class Lights:
+	"""How each key looks in each frame."""
+
+	times: np.ndarray  # (frames,) video time of each frame
+	colors: np.ndarray  # (frames, keys, 3) BGR uint8: mean look of the middle of each key
+
+
+@dataclass
 class Roll:
 	step: float  # seconds per row of the roll
 	t0: float  # time of row 0
 	colors: np.ndarray  # (rows, cells, 3) BGR uint8: median look
 	counts: np.ndarray  # (rows,) how many looks each row had
 	edges: np.ndarray  # (cells + 1,) x of the cell boundaries
+	lights: Lights | None = None  # the keys, frame by frame
 
 	@property
 	def times(self) -> np.ndarray:
@@ -47,11 +59,48 @@ class Roll:
 		return len(self.colors)
 
 
+class LightSampler:
+	"""Samples the middle half of every key (a white key below the black keys) in each frame."""
+
+	def __init__(self, kb: Keyboard) -> None:
+		self.bands = []  # (rows, x0, x1 per key, which keys)
+		for black, (y0, y1) in ((False, kb.white_rows), (True, kb.black_rows)):
+			which = np.array([i for i, k in enumerate(kb.keys) if k.black == black], int)
+			if not len(which):
+				continue
+			x0 = np.array([kb.keys[i].x0 + 0.25 * (kb.keys[i].x1 - kb.keys[i].x0) for i in which])
+			x1 = np.array([kb.keys[i].x1 - 0.25 * (kb.keys[i].x1 - kb.keys[i].x0) for i in which])
+			c0 = np.clip(np.floor(x0).astype(int), 0, None)
+			c1 = np.maximum(c0 + 1, np.ceil(x1).astype(int))
+			self.bands.append((slice(y0, y1), c0, c1, which))
+		self.nkeys = len(kb.keys)
+		self.times: list[float] = []
+		self.colors: list[np.ndarray] = []
+
+	def add(self, t: float, frame: np.ndarray) -> None:
+		out = np.zeros((self.nkeys, 3), np.uint8)
+		for rows, c0, c1, which in self.bands:
+			line = frame[rows].mean(axis=0, dtype=np.float32)  # (width, 3)
+			if line.shape[0] < c1.max():
+				return
+			cs = np.zeros((line.shape[0] + 1, 3), np.float32)
+			np.cumsum(line, axis=0, out=cs[1:])
+			out[which] = np.round((cs[c1] - cs[c0]) / (c1 - c0)[:, None]).astype(np.uint8)
+		self.times.append(t)
+		self.colors.append(out)
+
+	def finish(self) -> Lights | None:
+		if not self.times:
+			return None
+		return Lights(np.array(self.times), np.stack(self.colors))
+
+
 class RollBuilder:
 	"""Fed every frame in order (`add`), then `finish` returns the Roll."""
 
 	def __init__(self, kb: Keyboard, scene: Scene) -> None:
 		self.kb = kb
+		self.lights = LightSampler(kb)
 		self.v = scene.speed
 		y0, y1 = scene.band
 		self.hit = scene.hit
@@ -91,6 +140,7 @@ class RollBuilder:
 		return np.round(p / self.px).astype(np.int64)
 
 	def add(self, t: float, frame: np.ndarray) -> None:
+		self.lights.add(t, frame)
 		band = frame[self.rows]
 		if band.shape[1] < self.col1.max():
 			return
@@ -170,7 +220,7 @@ class RollBuilder:
 			a, b = seen[0], seen[-1] + 1
 			colors, counts = colors[a:b], counts[a:b]
 			t0 += a * self.step
-		return Roll(self.step, t0, colors, counts, self.edges)
+		return Roll(self.step, t0, colors, counts, self.edges, self.lights.finish())
 
 
 def build_roll(

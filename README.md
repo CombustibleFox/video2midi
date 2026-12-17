@@ -115,7 +115,8 @@ python -m video2midi VIDEO [VIDEO or FOLDER ...] [options]
 
 Notes are read from the falling bars, not from the keys lighting up: the bars are drawn by
 the renderer, sharp and in the hand's colour, while lit keys glow, flicker, are covered by
-hands on a real piano and blur quick repeats together.
+hands on a real piano and blur quick repeats together. Where the keys' lights do follow the
+bars closely, they help tell repeated notes apart (step 6).
 
 1. **Find the keyboard.** Frames from across the video are merged into a per-pixel
    median, which erases falling notes, glow and particles; single frames are tried too.
@@ -152,7 +153,11 @@ hands on a real piano and blur quick repeats together.
    as a black key's bar with a dark outline that crosses it like the border between two
    bars: letters make the bar uneven across, a border or a gap does not, and a name is
    never taller than about a key's width. Quick repeats of one key (1/32, 1/64) are split
-   at the outline, dark seam or glow-filled gap between their bars. Things
+   at the outline, dark seam or glow-filled gap between their bars, or where the bars'
+   rounded corners meet. Most renderers also let a key go dark, if only for a frame, before
+   it is struck again: if a video's key lights agree with its bars (90% of the time, away
+   from the bars' ends), a bar whose key goes dark in the middle is cut at the dimmest rows
+   there. Very short notes hidden under their names are still found. Things
    that fade in rather than arrive with a sharp edge, and bursts where dozens of keys
    start at once (a scene change or flash), are dropped. Chord notes that start within a
    couple of pixels of each other start together.
@@ -203,7 +208,7 @@ Look at the *Check detection* step in the browser window, or run with `--debug o
 Known limits: the video needs falling bars (a video that only lights keys up is not
 read), the keyboard must be seen straight on and stay in one place for the whole video,
 and the bars must fall at a steady speed. A note re-struck with no visible seam between
-its two bars is read as one long note, and a black key's bar that starts on top of a
+its two bars is read as one long note unless the key's light shows the break, and a black key's bar that starts on top of a
 neighbouring white key's bar of the same colour can be missed.
 
 ## Development
