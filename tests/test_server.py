@@ -116,6 +116,8 @@ def test_upload_check_convert_download(server, tmp_path) -> None:
 	assert frame[:4] == b'\x89PNG'
 	status, clip = call(server, 'GET', f'/api/jobs/{jid}/clip?start=1&duration=2')
 	assert status == 200 and len(clip) > 1000
+	status, whole = call(server, 'GET', f'/api/jobs/{jid}/video')
+	assert status == 200 and whole == video.read_bytes()
 
 	# One track, octave shift: convert again without searching again.
 	status, _ = call(

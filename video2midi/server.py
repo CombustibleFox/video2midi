@@ -225,7 +225,7 @@ def search_keyboard(job: Job) -> None:
 			}
 			kb, image, error = None, None, ''
 			try:
-				kb, image = locate_keyboard(video, Options(keyboard_rows=job.rows))
+				kb, image = locate_keyboard(video, Options(keyboard_rows=job.rows), lambda f: job.update(progress=0.98 * f))
 			except KeyboardNotFoundError as e:
 				error = str(e)
 				frames = video.sample(9)
@@ -509,6 +509,7 @@ ROUTES: list[tuple[str, re.Pattern, str]] = [
 		('GET', r'/api/jobs/(\w{32})/view/(\d+)\.jpg', 'view_frame'),
 		('GET', r'/api/jobs/(\w{32})/frame', 'frame'),
 		('GET', r'/api/jobs/(\w{32})/clip', 'clip'),
+		('GET', r'/api/jobs/(\w{32})/video', 'video'),
 	]
 ]
 
@@ -584,11 +585,18 @@ class Handler(BaseHTTPRequestHandler):
 		self._send(json.dumps(data).encode(), 'application/json', status)
 
 	def _file(self, path: str, content_type: str, filename: str) -> None:
-		with open(path, 'rb') as f:
-			body = f.read()
+		"""Send a file as a download, a piece at a time (a whole video can be large)."""
 		ascii_name = filename.encode('ascii', 'replace').decode().replace('?', '_').replace('"', "'")
 		disposition = f'attachment; filename="{ascii_name}"; filename*=UTF-8\'\'{quote(filename)}'
-		self._send(body, content_type, headers={'Content-Disposition': disposition})
+		with open(path, 'rb') as f:
+			self.send_response(200)
+			self.send_header('Content-Type', content_type)
+			self.send_header('Content-Length', str(os.fstat(f.fileno()).st_size))
+			self.send_header('Cache-Control', 'no-store')
+			self.send_header('Content-Disposition', disposition)
+			self.end_headers()
+			if self.command != 'HEAD':
+				shutil.copyfileobj(f, self.wfile, 1 << 20)
 
 	def _body(self) -> dict:
 		length = int(self.headers.get('Content-Length') or 0)
@@ -831,6 +839,20 @@ class Handler(BaseHTTPRequestHandler):
 			except (OSError, ValueError) as e:
 				raise ApiError(422, _sentence(e)) from e
 		self._file(out, 'video/mp4', f'clip_{int(start)}s.mp4')
+
+	def api_video(self, jid: str) -> None:
+		job = self._job(jid)
+		if not job.video or not os.path.exists(job.video):
+			raise ApiError(409, 'The video is not ready.')
+		ext = os.path.splitext(job.video)[1].lower() or '.mp4'
+		kind = {
+			'.mp4': 'video/mp4',
+			'.m4v': 'video/mp4',
+			'.webm': 'video/webm',
+			'.mkv': 'video/x-matroska',
+			'.mov': 'video/quicktime',
+		}
+		self._file(job.video, kind.get(ext, 'application/octet-stream'), job.file_stem + ext)
 
 
 # -------------------------------------------------------------------- start

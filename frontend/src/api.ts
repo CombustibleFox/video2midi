@@ -204,6 +204,8 @@ export function deleteJob(id: string) {
 export const imageUrl = (id: string, version: number) => `api/jobs/${id}/image.png?v=${version}`;
 export const midiUrl = (id: string, track: number | "all" = "all") => `api/jobs/${id}/midi?track=${track}`;
 export const clipUrl = (id: string, start: number, duration: number) => `api/jobs/${id}/clip?start=${start}&duration=${duration}`;
+/** The whole video, as downloaded or opened. */
+export const videoUrl = (id: string) => `api/jobs/${id}/video`;
 export const frameUrl = (id: string, t: number) => `api/jobs/${id}/frame?t=${t}`;
 /** Frame N of the video, cut to the view's rows; `tag` tells cuts of different results apart. */
 export const viewFrameUrl = (id: string, n: number, tag: string) => `api/jobs/${id}/view/${n}.jpg?c=${tag}`;

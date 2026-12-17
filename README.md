@@ -73,8 +73,8 @@ it in your browser. Videos stay on your computer.
 of the video, a fixed tempo instead of the one found in the music, whether to follow tempo
 changes and whether the file starts at the first note (the same options as the command
 line).
-*Tools* saves a clip or a frame of the original video, handy for showing someone a spot
-that came out wrong. Pick a theme in the top-right corner: Midnight, Daylight, Sheet
+*Tools* saves the whole video (as downloaded), a clip or a frame of it, handy for showing
+someone a spot that came out wrong. Pick a theme in the top-right corner: Midnight, Daylight, Sheet
 Music, Neon Keys, or the playful Road Trip, Seaside Adventure, Fox Den and Fennec Dunes.
 
 When started from `video2midi.bat` or `video2midi.pyw`, video2midi stops by itself a few

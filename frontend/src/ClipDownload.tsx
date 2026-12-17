@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { clipUrl, downloadFile, frameUrl } from "./api";
+import { clipUrl, downloadFile, frameUrl, videoUrl } from "./api";
 import { fmtTime } from "./notes";
 
 interface Props {
@@ -10,7 +10,7 @@ interface Props {
   offset?: number;
 }
 
-/** Save a short clip or one frame of the original video, e.g. to show someone a spot that came out wrong. */
+/** Save the whole video, a short clip or one frame of it, e.g. to show someone a spot that came out wrong. */
 export default function ClipDownload({ jobId, playhead, offset = 0 }: Props) {
   const [start, setStart] = useState(() => Math.max(0, Math.round(offset * 10) / 10));
   const [length, setLength] = useState(20);
@@ -32,7 +32,11 @@ export default function ClipDownload({ jobId, playhead, offset = 0 }: Props) {
 
   return (
     <details className="clipbox">
-      <summary>Tools: save a clip or frame of the video</summary>
+      <summary>Tools: save the video, a clip or a frame</summary>
+      <div className="row">
+        {/* a plain link: the browser saves a large file as it arrives, not after holding all of it */}
+        <a className="button" href={videoUrl(jobId)} download>Download full video</a>
+      </div>
       <div className="grid">
         <label>
           Video time (seconds)
