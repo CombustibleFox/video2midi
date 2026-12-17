@@ -12,18 +12,30 @@ if TYPE_CHECKING:
 	from .notes import Note
 
 
-def draw_keyboard(image: np.ndarray, kb: Keyboard) -> np.ndarray:
-	"""The image with every key's sample area outlined and every C labelled."""
+def draw_keyboard(image: np.ndarray, kb: Keyboard, band: tuple[int, int] | None = None) -> np.ndarray:
+	"""The image with every key outlined, every C labelled, the lane each key's bars are read
+	in marked above the keys, and the rows the bars are read from (`band`) boxed."""
 	out = image.copy()
+	if band is not None and band[1] > band[0]:
+		cv2.rectangle(out, (kb.left, band[0]), (kb.right - 1, band[1] - 1), (0, 200, 255), 1)
 	cv2.rectangle(out, (kb.left, kb.top), (kb.right - 1, kb.bottom - 1), (0, 0, 255), 1)
 	cv2.line(out, (kb.left, kb.black_bottom), (kb.right - 1, kb.black_bottom), (0, 0, 255), 1)
 	for key in kb.keys:
 		y0, y1 = kb.black_rows if key.black else kb.white_rows
 		color = (255, 0, 255) if key.black else (0, 160, 0)
 		cv2.rectangle(out, (key.x0, y0), (key.x1 - 1, y1 - 1), color, 1)
+		y = max(0, kb.top - (6 if key.black else 3))
+		cv2.line(out, (int(key.lane0), y), (int(np.ceil(key.lane1)) - 1, y), color, 2)
 		if key.note % 12 == 0:
 			cv2.putText(
-				out, key.name, (key.x0 - 4, kb.bottom + 14), cv2.FONT_HERSHEY_SIMPLEX, 0.4, (0, 0, 255), 1, cv2.LINE_AA
+				out,
+				key.name,
+				(key.x0 - 4, min(out.shape[0] - 3, kb.bottom + 14)),
+				cv2.FONT_HERSHEY_SIMPLEX,
+				0.4,
+				(0, 0, 255),
+				1,
+				cv2.LINE_AA,
 			)
 	return out
 

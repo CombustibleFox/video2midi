@@ -17,14 +17,12 @@ interface Props {
 
 const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5];
 const INFO_LABELS: Record<string, string> = {
-  white_threshold: "White key threshold",
-  black_threshold: "Black key threshold",
-  skipped_frames: "Frames skipped (cuts, fades)",
-  rejoined_notes: "Held notes joined up (key went dark when an overlapping note ended)",
-  bars: "Falling bars",
-  bar_splits: "Quick repeats split at the seams between bars",
-  bar_added: "Notes found in the bars only (key hidden or too quick)",
-  bar_dropped: "Glow after a released key dropped",
+  speed: "Bars fall at (pixels per second)",
+  threshold: "Bar threshold (colour distance)",
+  bars: "Bar widths",
+  outlined: "Bars drawn as outlines",
+  bursts: "Flashes and cuts ignored (bars appearing at once)",
+  tracks: "Hands",
 };
 
 export default function ResultView({ jobId, themeId, onAdjust, onReset }: Props) {
@@ -122,7 +120,7 @@ export default function ResultView({ jobId, themeId, onAdjust, onReset }: Props)
     setMuted(next);
     restartWith(next);
   };
-  const infoRows = Object.entries(res.info).filter(([k]) => k in INFO_LABELS && (typeof res.info[k] !== "number" || k.endsWith("threshold") || k === "skipped_frames" || Number(res.info[k]) > 0));
+  const infoRows = Object.entries(res.info).filter(([k]) => k in INFO_LABELS && (typeof res.info[k] !== "number" || k === "threshold" || k === "speed" || Number(res.info[k]) > 0));
   const changes = res.tempo.map.length - 1;
   const tempoTitle = res.tempo.map.map((p) => `${fmtTime(p.time)}: ${Math.round(p.bpm)} BPM`).join("\n")
     + (res.video_offset >= 0.05 ? `\nThe file starts at ${fmtTime(res.video_offset)} of the video, on the first note.` : "");

@@ -1,8 +1,9 @@
 # video2midi
 
-Turn falling-notes piano videos (Synthesia and its many look-alikes) into MIDI files.
-No setup and no clicking on keys: give it a video and it finds the keyboard, works out
-which key is which, watches every key light up, and writes one MIDI track per hand colour.
+Turn falling-notes piano videos into MIDI files: Synthesia and its many look-alikes, and
+videos of a real piano filmed from above with the falling notes drawn over it. No setup
+and no clicking on keys: give it a video and it finds the keyboard, works out which key is
+which, reads the falling bars, and writes one MIDI track per hand colour.
 
 Use it in your web browser or from the command line. Everything runs on your own computer.
 
@@ -49,8 +50,8 @@ it in your browser. Videos stay on your computer.
    where it is. If the notes come out an octave off, use the *Octave* buttons. *Timing*
    chooses between *Exact timing* (notes keep the times they were played at) and snapping
    to 1/32, 1/16 or 1/8 notes for tidy sheet music.
-   While the video converts, a **live preview** shows the frame being read (keys seen lit are
-   outlined) next to a scrolling piano roll of the notes found so far, in the colours of the
+   While the video converts, a **live preview** shows the frame being read (keys whose bar
+   is reaching them are marked) next to a scrolling piano roll of the notes found so far, in the colours of the
    video, with how fast it is reading and roughly how long is left. It is a quick first
    pass; the finished notes are worked out once the whole video is read. Untick *Live
    preview* to hide it.
@@ -63,8 +64,8 @@ it in your browser. Videos stay on your computer.
 
 *More options* holds sensitivity, shortest note, colour difference between hands, part
 of the video, a fixed tempo instead of the one found in the music, whether to follow tempo
-changes, whether the file starts at the first note, and whether to follow the falling
-bars (the same options as the command line).
+changes and whether the file starts at the first note (the same options as the command
+line).
 *Tools* saves a clip or a frame of the original video, handy for showing someone a spot
 that came out wrong. Pick a theme in the top-right corner: Midnight, Daylight, Sheet
 Music, Neon Keys, or the playful Road Trip, Seaside Adventure, Fox Den and Fennec Dunes.
@@ -87,8 +88,7 @@ python -m video2midi VIDEO [VIDEO or FOLDER ...] [options]
 | `--start T`, `--end T` | Only convert part of the video (`95`, `1:35`, `0:01:35`). |
 | `--split-at NOTE` | For one-colour videos: notes below `NOTE` (e.g. `C4`) go to a left-hand track. |
 | `--single-track` | Ignore colours and put everything on one track. |
-| `--no-bars` | Time notes by the key lights alone, not by the bars falling onto the keys. |
-| `--sensitivity X` | Above 1 catches fainter key lighting, below 1 is stricter. Default 1. |
+| `--sensitivity X` | Above 1 catches fainter bars, below 1 is stricter. Default 1. |
 | `--min-duration S` | Drop notes shorter than `S` seconds. Default 0.03. |
 | `--hue-tolerance DEG` | How different two colours must be to count as separate hands. Default 30. |
 | `--octave-shift N` | Move every note `N` octaves (see *Pitch* below). |
@@ -106,46 +106,45 @@ python -m video2midi VIDEO [VIDEO or FOLDER ...] [options]
 
 ## How it works
 
-1. **Find the keyboard.** About 50 frames from across the video are merged into a
-   per-pixel median, which erases falling notes, glow and particles. The row band with
-   many narrow, evenly sized dark runs is the black keys; the bright band under it is
-   the white keys. If there is a long intro or the keyboard is sometimes hidden, it
-   falls back to single frames and uses the layout most of them agree on.
+Notes are read from the falling bars, not from the keys lighting up: the bars are drawn by
+the renderer, sharp and in the hand's colour, while lit keys glow, flicker, are covered by
+hands on a real piano and blur quick repeats together.
+
+1. **Find the keyboard.** Frames from across the video are merged into a per-pixel
+   median, which erases falling notes, glow and particles; single frames are tried too.
+   The row band with many narrow, evenly sized dark runs is the black keys; the bright
+   band under it is the white keys. A keyboard is only accepted where the frames it is
+   seen in really look like it, so a long intro or title card does not fool it. Filmed
+   keyboards (hands, reflections, a slight blur) are found the same way.
 2. **Map the keys.** A regular grid of white keys is fitted to the separator lines
    between them (or to the black keys when there are no lines). The gaps with no black
-   key are E–F and B–C, which names every key.
-3. **Read every frame.** Each key gets a small sample area. White keys are sampled
-   below the black keys and black keys in their middle, away from the glow above the
-   keyboard, so a lit key never looks like its neighbour. Decoding runs at several
-   hundred frames per second.
-4. **Detect presses.** Each key is compared with its own idle colour (CIE Lab).
-   Watermarks, labels printed on keys and uneven lighting cancel out. The on/off
-   threshold is learned from the video: the empty gap between idle noise and lit keys,
-   set separately for white and black keys. Frames where most of the keyboard changes
-   at once (cuts, fades, title cards) are ignored, and global brightness pulses are
-   cancelled.
-5. **Separate the hands.** The hue of the lit keys is clustered. White and black keys
-   are clustered separately, because renderers usually light black keys in a darker
-   shade, and then matched up. Tracks are ordered from lowest to highest, so two
-   colours become *Left hand* and *Right hand*. A key that passes from one hand to the
-   other without a gap is split into two notes.
-6. **Struck again.** Renderers show a repeated key as one or two dark frames, and the new
-   note starts on the first of them. When a key is struck again while its earlier note
-   still sounds (overlapping notes, common in recorded performances), many renderers also
-   darken it for a moment when the earlier note ends; that gap, which comes just as the
-   earlier note's chord is released, is joined up rather than starting another note.
-7. **Falling bars.** A band of pixel rows just above the keys, clear of the sparks at
-   the key line, is sampled under every key in every frame. The speed the bars fall at is
-   measured from one frame to the next, and the moment a bar reaches the keys is lined up
-   with the key lights. Every sample is then a look at its key a known fraction of a frame
-   later, and the votes of all the frames and rows that saw the same moment are pooled
-   into a timeline with a quarter of a frame's resolution. Sparks, flares and glow do not
-   fall with the bars, so they are outvoted. From the bars, notes get exact starts and
-   ends (a key that glows on after release no longer stretches its note). Quick repeats
-   of one key (1/32, 1/64), which the key lights blur together, are split at the seams
-   between bars. Notes the key lights missed are added. Note names printed on the bars
-   are learnt and ignored, and so is the edge of a neighbouring key's bar. A video with
-   no bars, or bars that disagree with the key lights, is read from the key lights alone.
+   key are E–F and B–C, which names every key. A white key cut off at the edge of the
+   frame still counts.
+3. **Measure the fall.** Runs of consecutive frames from across the video are compared
+   to find how fast the bars fall, in pixels per second, and which band of rows above the
+   keyboard moves rigidly with them (the rows of sparks, glow, hands, logos and text
+   that stay put are left out).
+4. **Rebuild the piano roll.** A pixel *d* rows above the keys in the frame shown at time
+   *t* shows what reaches the keys at *t + d / speed*. So every row of the band, in every
+   frame, is a look at some moment of the music, and each moment is seen in dozens of
+   frames as its bars fall through the band. The median of all those looks is kept, in
+   narrow cells across the keyboard (eight per white key): sparks, smoke, aurora
+   backgrounds and hands do not fall with the bars and are outvoted. What remains is a
+   clean piano roll with one row per pixel the bars fall.
+5. **Find the bars.** Every cell is compared with the background behind the bars (CIE
+   Lab), learnt over time and for each cell, so lines drawn behind the bars and uneven
+   lighting cancel out. The threshold is learnt from the video. Hollow, outlined bars are
+   filled in. How wide the bars are against the keys is learnt too, and the bars present
+   in each row are worked out key by key (a Viterbi pass along the keyboard), so the
+   glow at a bar's edge or a neighbour's bar is not taken for another note.
+6. **Notes.** Each key's bar becomes a note, from the moment it reaches the keys to the
+   moment its top passes. Note names printed on bars do not break them. Quick repeats of
+   one key (1/32, 1/64) are split at the outline or dark seam between their bars. Things
+   that fade in rather than arrive with a sharp edge, and bursts where dozens of keys
+   start at once (a scene change or flash), are dropped. Chord notes that start within a
+   couple of pixels of each other start together.
+7. **Separate the hands.** The colours of the bars are clustered by hue. Tracks are
+   ordered from lowest to highest, so two colours become *Left hand* and *Right hand*.
 8. **Tempo.** The note onsets are matched against beat grids in 10-second windows, and
    the most likely tempo for each window is chained into sections with as few tempo
    changes as the music allows (a Viterbi pass). Where the tempo changes, the old and
@@ -181,10 +180,11 @@ Look at the *Check detection* step in the browser window, or run with `--debug o
   if both hands share a colour.
 - **Hands split into too many tracks:** raise `--hue-tolerance`, or use `--single-track`.
 
-Known limits: the keyboard must be a flat, straight-on rendering (not camera footage
-of a real piano), it must stay in one place for the whole video, and a note re-struck
-with no visible gap between the two presses (neither a dark key nor a seam between its
-falling bars) is read as one long note.
+Known limits: the video needs falling bars (a video that only lights keys up is not
+read), the keyboard must be seen straight on and stay in one place for the whole video,
+and the bars must fall at a steady speed. A note re-struck with no visible seam between
+its two bars is read as one long note, and a black key's bar that starts on top of a
+neighbouring white key's bar of the same colour can be missed.
 
 ## Development
 
@@ -195,8 +195,8 @@ ruff check . && ruff format --check .
 ```
 
 The tests render synthetic videos with known notes, including full and cropped
-keyboards, two hands, glow bleed, particles, watermarks, intros and low-contrast
-colours, and check that every note comes back at the right time. `tests/test_server.py`
+keyboards, two hands, outlined bars, glow bleed, particles, watermarks, intros and
+low-contrast colours, and check that every note comes back at the right time. `tests/test_server.py`
 drives the browser window's server through a whole conversion.
 
 The browser page is a React app in `frontend/`. Its built files are committed in

@@ -17,7 +17,7 @@ const TITLES: Record<string, string> = {
   queued: "Getting ready",
   downloading: "Downloading the video",
   finding: "Looking for the keyboard",
-  reading: "Reading the keys in every frame",
+  reading: "Reading the falling bars in every frame",
   detecting: "Finding the notes",
 };
 

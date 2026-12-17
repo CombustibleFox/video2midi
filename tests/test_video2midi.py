@@ -10,13 +10,13 @@ import pytest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from synth import Scene, random_notes, render
+from synth import Scene, layout, random_notes, render
 
 from video2midi import Options, Settings, convert
 from video2midi.cli import main, parse_time
 from video2midi.keyboard import note_name, parse_note
 from video2midi.midi import read_midi, write_midi
-from video2midi.notes import Note, _hand_groups
+from video2midi.notes import Note
 
 
 def run(scene: Scene, tmp_path, options: Options | None = None):
@@ -30,13 +30,31 @@ def in_video(result) -> list[Note]:
 	return [replace(n, start=n.start + result.offset, end=n.end + result.offset) for n in result.notes]
 
 
-def assert_matches(found: list[Note], expected: list[tuple[int, float, float, int]], fps: float) -> None:
+def hidden(scene: Scene) -> set[tuple[int, float]]:
+	"""Black keys' notes struck while a white key beside them is held by the same hand: their
+	bar starts on top of that key's bar, in only a slightly darker shade, and may not be seen.
+	(The bars are all the converter reads; a key lighting up is not used.)"""
+	keys = layout(scene)
+	out = set()
+	for p, s, _e, tr in scene.notes:
+		if keys[p][2] and any(
+			abs(q - p) == 1 and not keys[q][2] and qt == tr and qs < s < qe for q, qs, qe, qt in scene.notes
+		):
+			out.add((p, s))
+	return out
+
+
+def assert_matches(
+	found: list[Note], expected: list[tuple[int, float, float, int]], fps: float, may_miss: set | None = None
+) -> None:
 	tol = 1.5 / fps
 	unmatched = list(found)
 	for pitch, start, end, _ in expected:
 		hit = next(
 			(n for n in unmatched if n.pitch == pitch and abs(n.start - start) <= tol and abs(n.end - end) <= tol), None
 		)
+		if hit is None and may_miss and (pitch, start) in may_miss:
+			continue
 		assert hit is not None, f'missed {note_name(pitch)} {start:.3f}-{end:.3f}'
 		unmatched.remove(hit)
 	assert not unmatched, f'extra notes: {[(n.pitch, round(n.start, 3), round(n.end, 3)) for n in unmatched]}'
@@ -56,11 +74,13 @@ def test_full_keyboard_two_hands(tmp_path) -> None:
 	result = run(scene, tmp_path)
 	keys = result.keyboard.keys
 	assert (keys[0].name, keys[-1].name, len(keys)) == ('A0', 'C8', 88)
-	assert_matches(in_video(result), scene.notes, scene.fps)
+	may_miss = hidden(scene)
+	assert len(may_miss) <= 1
+	assert_matches(in_video(result), scene.notes, scene.fps, may_miss)
 	assert len({n.track for n in result.notes}) == 2
 	assert tracks_follow_hands(in_video(result), scene.notes)
 	midi = read_midi(str(tmp_path / 'out.mid'))
-	assert len(midi) == len(scene.notes)
+	assert len(scene.notes) - len(may_miss) <= len(midi) <= len(scene.notes)
 
 
 def test_cropped_keyboard_with_glow_watermark_and_particles(tmp_path) -> None:
@@ -69,7 +89,7 @@ def test_cropped_keyboard_with_glow_watermark_and_particles(tmp_path) -> None:
 	scene.width = 960
 	scene.notes = random_notes(scene, 50, seed=3)
 	result = run(scene, tmp_path)
-	assert_matches(in_video(result), scene.notes, scene.fps)
+	assert_matches(in_video(result), scene.notes, scene.fps, hidden(scene))
 	c4 = next(k for k in result.keyboard.keys if k.note == 60)
 	assert 960 / 32 * 14 - 17 < (c4.x0 + c4.x1) / 2 < 960 / 32 * 15 - 17
 
@@ -92,9 +112,10 @@ def test_long_intro_falls_back_to_single_frames(tmp_path) -> None:
 
 
 def test_chord_with_keys_struck_again_starts_together(tmp_path) -> None:
-	# Chords where some keys were already held: the renderer shows those keys dark for the first
-	# two frames of the chord. Every note of the chord must still start with the chord.
-	scene = Scene(duration=6.0, restrike_dark=2)
+	# Chords where some keys were already held: their bars follow on with no gap, told apart by
+	# the bars' outlines (the keys themselves only go dark for two frames). Every note of the
+	# chord must still start with the chord.
+	scene = Scene(duration=6.0, restrike_dark=2, bar_outline=True)
 	f = 1 / scene.fps
 	scene.notes = [
 		(46, 0.5, 1.5, 0),
@@ -107,7 +128,7 @@ def test_chord_with_keys_struck_again_starts_together(tmp_path) -> None:
 		(34, 1.5, 2.5, 0),
 		(46, 2.5, 3.0, 0),  # and again
 		(53, 3.5, 4.0 + 10 * f, 0),
-		(53, 4.0 + 15 * f, 4.8, 0),  # a real rest before this one: it starts when the key lights
+		(53, 4.0 + 15 * f, 4.8, 0),  # a real rest before this one
 	]
 	result = run(scene, tmp_path)
 	assert_matches(in_video(result), scene.notes, scene.fps)
@@ -210,13 +231,3 @@ def test_gui_finds_keyboard_and_converts(tmp_path) -> None:
 		assert os.path.exists(tmp_path / 'clip.mid')
 	finally:
 		root.destroy()
-
-
-def test_a_black_key_seldom_lit_by_one_hand_still_gets_that_hand() -> None:
-	# White keys: both hands often (green 140, blue 280). Black keys: green often, blue only once,
-	# too seldom for a blue black-key group of its own.
-	black = np.array([False, False, True, True])
-	hue = np.array([[140, 280, 148, 148]] * 50 + [[140, 280, 148, 279]], float)
-	chroma = np.full(hue.shape, 50.0)
-	groups = _hand_groups(hue, chroma, np.ones(hue.shape, bool), black, 30.0)
-	assert groups[-1, 3] == groups[0, 1] != groups[0, 0] == groups[0, 2]

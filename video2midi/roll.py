@@ -1,0 +1,200 @@
+"""Rebuild the piano roll from the falling bars.
+
+The bars fall at a steady speed v, so a pixel d rows above the keys in the frame shown at
+time t shows what reaches the keys at time t + d / v. Every row of the clear band above the
+keyboard, in every frame, is therefore a look at some moment of the roll, and each moment is
+seen in many frames as its bars fall through the band. The median of all those looks is kept:
+sparks, smoke, glow, hands, labels and the background do not fall with the bars, so they are
+outvoted, and what remains is a clean roll with one row per pixel the bars fall.
+
+The roll is sampled in narrow cells across the keyboard (CELLS per white key), fine enough to
+see where each bar begins and ends; notes.py works out from them which keys' bars are there.
+"""
+
+from __future__ import annotations
+
+import warnings
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+import numpy as np
+
+from .scene import shows_keyboard
+
+if TYPE_CHECKING:
+	from collections.abc import Callable
+
+	from .keyboard import Keyboard
+	from .scene import Scene
+
+CELLS = 8  # cells across each white key
+SLOTS = 32  # looks kept per moment of the roll
+
+
+@dataclass
+class Roll:
+	step: float  # seconds per row of the roll
+	t0: float  # time of row 0
+	colors: np.ndarray  # (rows, cells, 3) BGR uint8: median look
+	counts: np.ndarray  # (rows,) how many looks each row had
+	edges: np.ndarray  # (cells + 1,) x of the cell boundaries
+
+	@property
+	def times(self) -> np.ndarray:
+		return self.t0 + self.step * np.arange(len(self.colors))
+
+	def __len__(self) -> int:
+		return len(self.colors)
+
+
+class RollBuilder:
+	"""Fed every frame in order (`add`), then `finish` returns the Roll."""
+
+	def __init__(self, kb: Keyboard, scene: Scene) -> None:
+		self.kb = kb
+		self.v = scene.speed
+		y0, y1 = scene.band
+		self.hit = scene.hit
+		v_frame = self.v / scene.fps
+		# one roll row per pixel of fall (coarser for very fast videos: ~4 ms is plenty)
+		self.px = max(1.0, self.v / 250.0)
+		self.step = self.px / self.v
+		# enough band rows for about SLOTS looks per roll row, spread over the band
+		want = int(np.clip(1.5 * SLOTS * v_frame / self.px, 24, y1 - y0))
+		self.rows = np.unique(np.round(np.linspace(y0, y1 - 1, want)).astype(int))
+		looks = len(self.rows) * self.px / max(v_frame, 1e-6)
+		self.keep_every = max(1, int(np.ceil(looks / SLOTS)))
+		# cells: CELLS per white key, between the white key boundaries
+		xs = []
+		for k in kb.keys:
+			if not k.black:
+				xs.extend(np.linspace(k.x0, k.x1, CELLS + 1)[:-1])
+		xs.append(float([k for k in kb.keys if not k.black][-1].x1))
+		self.edges = np.array(xs)
+		self.col0 = np.clip(np.floor(self.edges[:-1]).astype(int), 0, None)
+		self.col1 = np.maximum(self.col0 + 1, np.round(self.edges[1:]).astype(int))
+		self.ncells = len(self.col0)
+		span = (y1 - y0) / self.px
+		self.size = int(span + 4 * v_frame / self.px + 16)
+		self.buf = np.zeros((self.size, SLOTS, self.ncells, 3), np.uint8)
+		self.seen = np.zeros(self.size, np.int64)  # looks offered to each live row
+		self.filled = np.zeros(self.size, np.int64)  # looks kept
+		self.first: int | None = None  # roll row index of the oldest live row
+		self.done_upto: int | None = None
+		self.out_colors: list[np.ndarray] = []
+		self.out_counts: list[np.ndarray] = []
+		self.out_first: int | None = None
+
+	def _index(self, t: float) -> np.ndarray:
+		"""Roll row each band row of a frame shown at time t belongs to."""
+		p = t * self.v + (self.hit - self.rows)
+		return np.round(p / self.px).astype(np.int64)
+
+	def add(self, t: float, frame: np.ndarray) -> None:
+		band = frame[self.rows]
+		if band.shape[1] < self.col1.max():
+			return
+		cs = np.zeros((band.shape[0], band.shape[1] + 1, 3), np.int32)
+		np.cumsum(band, axis=1, dtype=np.int32, out=cs[:, 1:])
+		sums = cs[:, self.col1] - cs[:, self.col0]
+		looks = (sums / (self.col1 - self.col0)[None, :, None]).astype(np.uint8)  # (rows, cells, 3)
+		idx = self._index(t)
+		if self.first is None:
+			self.first = int(idx.min())
+			self.done_upto = self.first
+			self.out_first = self.first
+		# finish rows that have fallen past the bottom of the band
+		self._flush(int(idx.min()) - 1)
+		order = np.argsort(idx, kind='stable')
+		idx, looks = idx[order], looks[order]
+		ok = idx >= self.done_upto
+		idx, looks = idx[ok], looks[ok]
+		if not len(idx):
+			return
+		slot = idx % self.size
+		# several band rows can land on one roll row when px > 1
+		_, start, counts = np.unique(idx, return_index=True, return_counts=True)
+		rank = np.arange(len(idx)) - np.repeat(start, counts)
+		n = self.seen[slot] + rank
+		take = (n % self.keep_every) == 0
+		pos = (
+			self.filled[slot] + np.cumsum(take) - 1 - np.repeat(np.concatenate(([0], np.cumsum(take)[start[1:] - 1])), counts)
+		)
+		take &= pos < SLOTS
+		self.buf[slot[take], pos[take]] = looks[take]
+		np.add.at(self.seen, slot, 1)
+		np.add.at(self.filled, slot, take.astype(np.int64))
+
+	def _flush(self, upto: int) -> None:
+		"""Finish every roll row before `upto` (exclusive)."""
+		if self.done_upto is None or upto <= self.done_upto:
+			return
+		rows = np.arange(self.done_upto, upto)
+		if len(rows) > self.size:  # a long gap (frames skipped): rows nobody saw
+			gap = len(rows) - self.size
+			self.out_colors.append(np.zeros((gap, self.ncells, 3), np.uint8))
+			self.out_counts.append(np.zeros(gap, np.int64))
+			rows = rows[gap:]
+		slots = rows % self.size
+		filled = np.minimum(self.filled[slots], SLOTS)
+		data = self.buf[slots].astype(np.float32)  # (rows, SLOTS, strips, 3)
+		mask = np.arange(SLOTS)[None, :] >= filled[:, None]
+		data[mask] = np.nan
+		with np.errstate(all='ignore'), warnings.catch_warnings():
+			warnings.simplefilter('ignore', RuntimeWarning)
+			med = np.nanmedian(data, axis=1)
+		med = np.nan_to_num(med, nan=0.0)
+		self.out_colors.append(np.round(med).astype(np.uint8))
+		self.out_counts.append(filled.copy())
+		self.seen[slots] = 0
+		self.filled[slots] = 0
+		self.done_upto = upto
+
+	def skip(self) -> None:
+		"""The frame just read does not show the scene (a cut, a title): nothing to add."""
+
+	def finish(self) -> Roll:
+		if self.done_upto is not None:
+			live = np.flatnonzero(self.filled > 0)
+			if len(live):
+				last = self.done_upto + self.size
+				self._flush(last)
+		if not self.out_colors:
+			return Roll(self.step, 0.0, np.zeros((0, self.ncells, 3), np.uint8), np.zeros(0, np.int64), self.edges)
+		colors = np.concatenate(self.out_colors)
+		counts = np.concatenate(self.out_counts)
+		t0 = (self.out_first or 0) * self.px / self.v
+		# drop the rows never seen at the ends
+		seen = np.flatnonzero(counts > 0)
+		if len(seen):
+			a, b = seen[0], seen[-1] + 1
+			colors, counts = colors[a:b], counts[a:b]
+			t0 += a * self.step
+		return Roll(self.step, t0, colors, counts, self.edges)
+
+
+def build_roll(
+	video,
+	scene: Scene,
+	kb: Keyboard,
+	start: float = 0.0,
+	end: float | None = None,
+	progress: Callable[[float], None] | None = None,
+	on_frame: Callable[[float, np.ndarray], None] | None = None,
+) -> Roll:
+	builder = RollBuilder(kb, scene)
+	total = max((end if end is not None else video.duration) - start, 1e-6)
+	showing = True
+	for i, (t, frame) in enumerate(video.frames(start, end)):
+		if i % 4 == 0:  # a cheap check, so not every frame
+			showing = shows_keyboard(frame, kb, scene.signature)
+		if not showing:
+			continue
+		builder.add(t, frame)
+		if on_frame is not None:
+			on_frame(t, frame)
+		if progress and i % 30 == 0:
+			progress(min((t - start) / total, 1.0))
+	if progress:
+		progress(1.0)
+	return builder.finish()

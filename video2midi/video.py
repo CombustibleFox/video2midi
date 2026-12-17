@@ -52,6 +52,22 @@ class Video:
 				frames.append(frame)
 		return frames
 
+	def run(self, t: float, count: int) -> list[np.ndarray] | None:
+		"""`count` consecutive frames starting at `t` seconds, or None if the video ends first."""
+		self._cap.set(cv2.CAP_PROP_POS_FRAMES, int(t * self.fps))
+		out = []
+		for _ in range(count):
+			ok, frame = self._cap.read()
+			if not ok or frame is None:
+				return None
+			out.append(frame)
+		return out
+
+	def pair(self, t: float) -> tuple[np.ndarray, np.ndarray] | None:
+		"""The frame at `t` seconds and the one after it."""
+		frames = self.run(t, 2)
+		return (frames[0], frames[1]) if frames else None
+
 	def frames(self, start: float = 0.0, end: float | None = None) -> Iterator[tuple[float, np.ndarray]]:
 		"""Yield `(seconds, frame)` sequentially from `start` to `end`."""
 		first = int(round(start * self.fps))

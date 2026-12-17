@@ -13,7 +13,7 @@ export default function SettingsPanel({ value, onChange }: Props) {
   const s = value.sensitivity;
   return (
     <div className="grid">
-      <label title="Above 1 catches fainter key lighting (missed notes); below 1 is stricter (ghost notes).">
+      <label title="Above 1 catches fainter bars (missed notes); below 1 is stricter (ghost notes).">
         Sensitivity: {s.toFixed(2)} ({s < 0.95 ? "stricter" : s > 1.05 ? "more notes" : "default"})
         <input type="range" min={0.5} max={2} step={0.05} value={s} onChange={(e) => set({ sensitivity: Number(e.target.value) })} />
       </label>
@@ -46,10 +46,6 @@ export default function SettingsPanel({ value, onChange }: Props) {
       <label className="check" title="Start the file on the bar line of the first note rather than at the start of the video (which may have an intro).">
         <input type="checkbox" checked={value.trim} onChange={(e) => set({ trim: e.target.checked })} />
         Start the file at the first note
-      </label>
-      <label className="check" title="Time notes by the bars falling onto the keys as well as by the key lights: exact note lengths through sparks and glow, and quick repeats of one key told apart. Turn it off for videos where something else moves above the keys.">
-        <input type="checkbox" checked={value.follow_bars} onChange={(e) => set({ follow_bars: e.target.checked })} />
-        Follow the falling bars
       </label>
     </div>
   );

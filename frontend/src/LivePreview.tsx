@@ -52,7 +52,7 @@ export default function LivePreview({ jobId }: { jobId: string }) {
     <div className="live" aria-live="off">
       <div className="live-view">
         <div className="live-frame">
-          {frame ? <img src={frame} alt="The frame being read, with the keys lit in it outlined" /> : <span className="muted small">Starting…</span>}
+          {frame ? <img src={frame} alt="The frame being read, with the bars about to reach the keys outlined" /> : <span className="muted small">Starting…</span>}
         </div>
         <LiveRoll notes={notes} anchor={anchor} low={state?.low ?? 21} high={state?.high ?? 108} />
       </div>

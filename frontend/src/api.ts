@@ -7,7 +7,7 @@ export type Grid = "off" | "1/8" | "1/16" | "1/32";
 export interface Options {
   hands: Hands;
   split_at: string; // e.g. "C4"; used when hands is "split"
-  sensitivity: number; // >1 catches fainter key lighting, <1 is stricter
+  sensitivity: number; // >1 catches fainter bars, <1 is stricter
   min_duration: number; // seconds
   hue_tolerance: number; // degrees
   start: string; // "" or m:ss
@@ -16,7 +16,6 @@ export interface Options {
   tempo_changes: boolean; // follow tempo changes when finding the tempo
   grid: Grid; // snap notes to this note value; "off" keeps the times they were played at
   trim: boolean; // start the file at the first note
-  follow_bars: boolean; // time notes by the bars falling onto the keys
 }
 
 export const DEFAULT_OPTIONS: Options = {
@@ -31,7 +30,6 @@ export const DEFAULT_OPTIONS: Options = {
   tempo_changes: true,
   grid: "off",
   trim: true,
-  follow_bars: true,
 };
 
 export type Status = "queued" | "downloading" | "finding" | "ready" | "reading" | "detecting" | "done" | "error";

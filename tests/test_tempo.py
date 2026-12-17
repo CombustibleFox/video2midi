@@ -1,4 +1,4 @@
-"""Tempo finding, grid snapping, trimming, and the re-strike fix-ups."""
+"""Tempo finding, grid snapping and trimming."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from video2midi.midi import read_midi, write_midi
-from video2midi.notes import Note, restrikes
+from video2midi.notes import Note
 from video2midi.tempo import GRIDS, estimate_tempo, timing
 
 FRAME = 1 / 30
@@ -77,32 +77,6 @@ def test_fixed_tempo_and_keeping_the_intro() -> None:
 	assert tm.bar_line(0.0) == 0.0
 	assert abs(min(n.start for n in notes) + offset - 2.0) < sixteenth / 2
 	assert all(abs(n.start / sixteenth - round(n.start / sixteenth)) < 1e-6 for n in notes)
-
-
-def test_restrike_starts_with_the_dark_frame() -> None:
-	notes = [Note(60, 0.0, 1.0), Note(60, 1.0 + 2 * FRAME, 2.0), Note(60, 2.0 + 5 * FRAME, 3.0)]
-	out = restrikes(notes, FRAME)
-	assert [round(n.start, 3) for n in out] == [0.0, 1.0, round(2.0 + 5 * FRAME, 3)]  # a real rest is left alone
-
-
-def test_release_of_an_overlapped_note_is_joined_up() -> None:
-	# A chord; its bass key struck again while held; when the chord is released the key goes dark
-	# for two frames although the second bass note still sounds.
-	chord = [Note(39, 0.0, 0.6), Note(27, 0.0, 0.73), Note(63, 0.0, 0.73)]
-	again = [Note(39, 0.633, 0.73), Note(39, 0.8, 3.0)]
-	info: dict = {}
-	out = restrikes(chord + again, FRAME, info)
-	bass = sorted((round(n.start, 3), round(n.end, 3)) for n in out if n.pitch == 39)
-	assert bass == [(0.0, 0.6), (0.6, 3.0)]
-	assert info['rejoined_notes'] == 1
-
-
-def test_quick_repeats_are_not_joined() -> None:
-	# The same pattern, but the key was struck again well after the chord: three real notes.
-	chord = [Note(42, 0.0, 0.4), Note(66, 0.0, 0.73), Note(78, 0.0, 0.73)]
-	again = [Note(42, 0.433, 0.73), Note(42, 0.8, 1.1)]
-	out = restrikes(chord + again, FRAME)
-	assert len([n for n in out if n.pitch == 42]) == 3
 
 
 def accented(segments: list[tuple[float, float]], start: float = 0.0, downbeat: int = 0, hold: float = 0.0) -> list[Note]:

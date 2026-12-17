@@ -1,7 +1,15 @@
-"""The whole conversion: video file in, MIDI file out."""
+"""The whole conversion: video file in, MIDI file out.
+
+1. scene.analyse looks over the video: the keyboard, how fast the bars fall, and the rows
+   above the keyboard where they can be seen clearly.
+2. roll.build_roll reads every frame and rebuilds the piano roll from the falling bars.
+3. notes.detect reads the notes off the roll; notes.assign_tracks splits them into hands.
+4. tempo.timing finds beats and bars, and midi.write_midi writes the file.
+"""
 
 from __future__ import annotations
 
+import copy
 import os
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
@@ -9,18 +17,20 @@ from typing import TYPE_CHECKING
 import cv2
 import numpy as np
 
-from .bars import BarBand, follow_bars
 from .debug import draw_keyboard, draw_piano_roll
-from .keyboard import Keyboard, KeyboardNotFoundError, find_keyboard
+from .keyboard import Keyboard, KeyboardNotFoundError
 from .midi import write_midi
-from .notes import Note, Settings, detect, extract
-from .preview import LivePreview
+from .notes import Note, Settings, assign_tracks, detect
+from .roll import build_roll
+from .scene import Scene, analyse
 from .spots import Spot, find_spots
 from .tempo import TempoMap, timing
 from .video import Video
 
 if TYPE_CHECKING:
 	from collections.abc import Callable
+
+	from .preview import LivePreview
 
 
 @dataclass
@@ -52,48 +62,32 @@ class Cancelled(Exception):
 	"""Raise from a progress callback to stop a conversion."""
 
 
+class NoBarsError(KeyboardNotFoundError):
+	"""The keyboard is there but no falling bars were seen above it."""
+
+
+_scenes: dict[tuple, Scene] = {}  # the last few analyses, so converting after a search does not redo it
+
+
+def _analyse(video: Video, start: float, end: float | None, rows: tuple[int, int] | None) -> Scene:
+	try:
+		key: tuple | None = (os.path.abspath(video.path), os.path.getmtime(video.path), start, end, rows)
+	except OSError:
+		key = None
+	if key is not None and key in _scenes:
+		return copy.copy(_scenes[key])
+	scene = analyse(video, start, end, rows)
+	if key is not None:
+		while len(_scenes) >= 4:
+			_scenes.pop(next(iter(_scenes)))
+		_scenes[key] = scene
+	return copy.copy(scene)
+
+
 def locate_keyboard(video: Video, options: Options) -> tuple[Keyboard, np.ndarray]:
-	"""Find the keyboard, returning it and the clean image it was found in.
-
-	The per-pixel median of frames spread through the video wipes out falling
-	notes and effects. If that fails (long intro, keyboard that is hidden part
-	of the time) fall back to individual frames and use the layout most of them
-	agree on.
-	"""
-	frames = video.sample(48, options.start, options.end)
-	if not frames:
-		msg = 'could not read any frames'
-		raise KeyboardNotFoundError(msg)
-	median = np.median(np.stack(frames), axis=0).astype(np.uint8)
-	try:
-		kb = find_keyboard(median, options.keyboard_rows)
-		if kb.confidence >= 0.9:
-			return kb, median
-	except KeyboardNotFoundError:
-		pass
-
-	found: list[tuple[Keyboard, np.ndarray]] = []
-	for frame in frames:
-		try:
-			found.append((find_keyboard(frame, options.keyboard_rows), frame))
-		except KeyboardNotFoundError:
-			continue
-	if not found:
-		msg = 'no keyboard found'
-		raise KeyboardNotFoundError(msg)
-
-	def layout(k: Keyboard) -> tuple[int, int]:
-		return k.top // 4, k.bottom // 4
-
-	layouts = [layout(k) for k, _ in found]
-	common = max(set(layouts), key=layouts.count)
-	agree = [f for k, f in found if layout(k) == common]
-	median = np.median(np.stack(agree), axis=0).astype(np.uint8)
-	try:
-		kb = find_keyboard(median, options.keyboard_rows)
-	except KeyboardNotFoundError:
-		kb, median = next((k, f) for k, f in found if layout(k) == common)
-	return kb, median
+	"""Find the keyboard, returning it and the clean picture it was found in."""
+	scene = _analyse(video, options.start, options.end, options.keyboard_rows)
+	return scene.keyboard, scene.image
 
 
 def track_names(notes: list[Note]) -> list[str]:
@@ -118,14 +112,19 @@ def convert(
 	keyboard: tuple[Keyboard, np.ndarray] | None = None,
 	live: LivePreview | None = None,
 ) -> Result:
-	"""Convert one video. `keyboard` reuses an earlier `locate_keyboard` result; `live` is kept up to
-	date with the notes found so far while the video is read."""
+	"""Convert one video. `keyboard` is a keyboard the user checked (from `locate_keyboard`,
+	maybe moved by hand); `live` is kept up to date while the video is read."""
 	options = options or Options()
 	with Video(path) as video:
 		log(f'{os.path.basename(path)}: {video.width}x{video.height}, {video.fps:.2f} fps, {video.duration:.1f} s')
-		fps = video.fps
-		kb, image = keyboard or locate_keyboard(video, options)
-		kb = kb.shifted(options.octave_shift)
+		scene = _analyse(video, options.start, options.end, options.keyboard_rows)
+		if keyboard is not None:
+			kb_given, _image = keyboard
+			if kb_given.top != scene.keyboard.top or len(kb_given.keys) != len(scene.keyboard.keys):
+				# the keyboard was found elsewhere: look for the bars above where it is
+				scene = _analyse(video, options.start, options.end, (kb_given.top - 4, kb_given.bottom + 4))
+		kb = scene.keyboard.shifted(options.octave_shift)
+		scene.keyboard = kb
 		blacks = sum(k.black for k in kb.keys)
 		log(
 			f'keyboard: rows {kb.top}-{kb.bottom}, {len(kb.keys) - blacks} white + {blacks} black keys, '
@@ -134,23 +133,25 @@ def convert(
 		)
 		if options.debug_dir:
 			os.makedirs(options.debug_dir, exist_ok=True)
-			cv2.imwrite(os.path.join(options.debug_dir, 'keyboard.png'), draw_keyboard(image, kb))
+			cv2.imwrite(os.path.join(options.debug_dir, 'keyboard.png'), draw_keyboard(scene.image, kb, scene.band))
+		if scene.speed <= 0:
+			msg = 'no falling bars found above the keyboard'
+			raise NoBarsError(msg)
+		log(f'falling bars: {scene.speed:.0f} pixels per second, seen in rows {scene.band[0]}-{scene.band[1]}')
 		end = min(options.end, video.duration) if options.end is not None else video.duration
-		band = None
-		if options.settings.follow_bars:
-			band = BarBand(kb, int((end - options.start) * video.fps))
 		if live is not None:
-			live.begin(kb, image, options.start, end, options.settings)
-		times, colors = extract(video, kb, options.start, options.end, progress, band, live)
+			live.begin(kb, scene, options.start, end)
+		roll = build_roll(video, scene, kb, options.start, options.end, progress, live.add if live is not None else None)
 		if live is not None:
 			live.finish()
 
-	info: dict = {}
-	notes = detect(times, colors, kb, options.settings, info)
-	if band is not None:
-		notes = follow_bars(notes, band, times, kb, info)
+	info: dict = {'speed': round(scene.speed, 1), 'band': scene.band}
+	notes = detect(roll, kb, options.settings, info)
+	# notes start when their bar reaches the keys; keep only what lies in the part asked for
+	notes = [n for n in notes if n.end > options.start and n.start < end]
+	notes = assign_tracks(notes, options.settings, info)
 	notes, tempo, offset = timing(notes, options.bpm, options.tempo_changes, options.grid, options.trim)
-	spots = find_spots(notes, fps) if options.grid == 'off' else []
+	spots = find_spots(notes, scene.fps) if options.grid == 'off' else []
 	names = track_names(notes)
 	write_midi(output, notes, tempo, track_names=names)
 
@@ -164,17 +165,16 @@ def convert(
 		+ (f'; the file starts at {offset:.2f} s of the video' if offset >= 0.005 else '')
 		+ (f'; the file starts {-offset:.2f} s before the video, on a beat' if offset <= -0.005 else ''),
 	)
-	if 'bars' in info:
-		log(f'falling bars: {info["bars"]}')
 	if spots:
 		log(f'{len(spots)} chords whose notes start a little apart in the video: check them in the browser window')
-	if info.get('skipped_frames'):
-		log(f'skipped {info["skipped_frames"]} frames where the whole keyboard changed (cuts, fades)')
+	duration = end - options.start
 	if options.debug_dir and notes:
-		duration = float(times[-1] - times[0]) if len(times) else 0.0
-		roll = draw_piano_roll(notes, times[-1] if len(times) else duration, kb.keys[0].note, kb.keys[-1].note)
-		cv2.imwrite(os.path.join(options.debug_dir, 'notes.png'), roll)
+		roll_img = draw_piano_roll(notes, max(n.end for n in notes), kb.keys[0].note, kb.keys[-1].note)
+		cv2.imwrite(os.path.join(options.debug_dir, 'notes.png'), roll_img)
 		with open(os.path.join(options.debug_dir, 'info.txt'), 'w', encoding='utf-8') as f:
 			for k, v in info.items():
 				f.write(f'{k}: {v}\n')
-	return Result(notes, kb, info, float(times[-1]) if len(times) else 0.0, tempo, offset, spots)
+	return Result(notes, kb, info, duration, tempo, offset, spots)
+
+
+__all__ = ['Cancelled', 'NoBarsError', 'Options', 'Result', 'Scene', 'convert', 'locate_keyboard', 'track_names']

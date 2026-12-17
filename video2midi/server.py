@@ -335,7 +335,6 @@ def parse_options(d: dict, job: Job) -> Options:
 			hue_tolerance=hue_tolerance,
 			split_at=split,
 			single_track=hands == 'one',
-			follow_bars=bool(d.get('follow_bars', True)),
 		),
 	)
 
@@ -694,7 +693,9 @@ class Handler(BaseHTTPRequestHandler):
 		if job.keyboard is None or job.image is None:
 			raise ApiError(409, 'Find the keyboard first.')
 		options = parse_options(self._body(), job)
-		job.update(status='reading', progress=0.0, message='Reading the keys in every frame', error='', live=LivePreview())
+		job.update(
+			status='reading', progress=0.0, message='Reading the falling bars in every frame', error='', live=LivePreview()
+		)
 		_background(convert_job, job, options)
 		self._json(job.snapshot())
 

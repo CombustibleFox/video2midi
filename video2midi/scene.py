@@ -1,0 +1,354 @@
+"""Look over the whole video before reading it: where the keyboard is, how fast the bars fall,
+and which rows above the keyboard show nothing but falling bars.
+
+Everything here works on a few dozen frames spread through the video (and the frame right
+after each, to see the bars move), so it takes a couple of seconds however long the video is.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import cv2
+import numpy as np
+
+from .keyboard import Keyboard, KeyboardNotFoundError, find_keyboard
+from .video import Video
+
+SAMPLES = 40
+DEBUG = False
+
+
+@dataclass
+class Scene:
+	keyboard: Keyboard
+	image: np.ndarray  # clean picture of the keyboard and an empty roll (per-pixel median)
+	speed: float  # pixels per second the bars fall; 0 when no falling bars were seen
+	band: tuple[int, int]  # rows [y0, y1) that show the falling bars clearly
+	hit: int  # row where the bars meet the keys
+	signature: np.ndarray  # profile across the black keys, to tell keyboard frames from others
+	fps: float
+
+
+def keyboard_signature(frame: np.ndarray, kb: Keyboard) -> np.ndarray:
+	"""Brightness across the keyboard through the black keys, less its mean: a frame shows the
+	keyboard when this has much the same shape and strength as in the clean picture's."""
+	y0, y1 = kb.black_rows
+	x0, x1 = max(0, kb.left), min(frame.shape[1], kb.right)
+	strip = frame[y0:y1, x0:x1]
+	if strip.ndim == 3:
+		strip = cv2.cvtColor(strip, cv2.COLOR_BGR2GRAY)
+	p = strip.astype(np.float32).mean(axis=0)
+	p = cv2.resize(p.reshape(1, -1), (512, 1), interpolation=cv2.INTER_AREA).ravel()
+	return p - p.mean()
+
+
+def _alike(sig: np.ndarray, ref: np.ndarray) -> bool:
+	"""The same pattern of black and white keys, not a faint or flat one (a title card)."""
+	a, b = float(np.linalg.norm(sig)), float(np.linalg.norm(ref))
+	return a >= 0.4 * b > 0 and float(np.dot(sig, ref)) / (a * b) > 0.6
+
+
+def shows_keyboard(frame: np.ndarray, kb: Keyboard, signature: np.ndarray) -> bool:
+	return _alike(keyboard_signature(frame, kb), signature)
+
+
+RUN = 10  # frames read at each sample time
+
+
+@dataclass
+class _Run:
+	t: float
+	frames: list[np.ndarray]
+
+
+def _sample_runs(video: Video, start: float, end: float, count: int) -> list[_Run]:
+	out = []
+	for t in np.linspace(start, end, count + 2)[1:-1]:
+		frames = video.run(t, RUN)
+		if frames is not None:
+			out.append(_Run(float(t), frames))
+	return out
+
+
+def _support(kb: Keyboard, image: np.ndarray, frames: list[np.ndarray]) -> np.ndarray:
+	"""Which frames show this keyboard, as found in `image`."""
+	ref = keyboard_signature(image, kb)
+	return np.array([_alike(keyboard_signature(f, kb), ref) for f in frames])
+
+
+def _locate(frames: list[np.ndarray], rows: tuple[int, int] | None) -> tuple[Keyboard, np.ndarray, np.ndarray]:
+	"""Find the keyboard in the frames that show it.
+
+	The median of all frames is tried first. Videos with a long intro, an advert or a
+	screen recording in the middle get a muddled median, so the keyboard is then looked for in
+	single frames too, and each layout found is judged by how many frames show it."""
+	median = np.median(np.stack(frames), axis=0).astype(np.uint8)
+	candidates: list[tuple[Keyboard, np.ndarray]] = []
+	try:
+		kb = find_keyboard(median, rows)
+		if _support(kb, median, frames).mean() >= 0.75:
+			candidates.append((kb, median))
+	except KeyboardNotFoundError:
+		pass
+	if not candidates:
+		step = max(1, len(frames) // 12)
+		for f in frames[::step]:
+			try:
+				candidates.append((find_keyboard(f, rows), f))
+			except KeyboardNotFoundError:
+				continue
+	if not candidates:
+		msg = 'no keyboard found'
+		raise KeyboardNotFoundError(msg)
+
+	best = None
+	for kb, image in candidates:
+		support = _support(kb, image, frames)
+		value = support.mean() * min(1.0, kb.score / 10) * kb.confidence
+		if best is None or value > best[0]:
+			best = (value, kb, support)
+	_, kb, support = best
+	keep = [f for f, s in zip(frames, support) if s] or frames
+	clean = np.median(np.stack(keep), axis=0).astype(np.uint8)
+	try:
+		kb2 = find_keyboard(clean, rows)
+		if kb2.score >= 0.8 * kb.score:
+			kb = kb2
+	except KeyboardNotFoundError:
+		pass
+	signature = keyboard_signature(clean, kb)
+	return kb, clean, signature
+
+
+def _foreground(frame: np.ndarray, background: np.ndarray) -> np.ndarray:
+	"""How different each pixel is from the empty picture (0-255, float)."""
+	b, g, r = cv2.split(cv2.absdiff(frame, background))
+	return cv2.max(cv2.max(b, g), r).astype(np.float32)
+
+
+def _edges(frame: np.ndarray, background: np.ndarray, y0: int, y1: int, width: float = 9) -> np.ndarray:
+	"""Where bars start and end: the vertical gradient of the foreground, blurred across by
+	about a key's width so sparks, smoke and noise fade and the straight ends of bars stand out.
+	Small gradients are dropped. Every 4th column."""
+	fg = _foreground(frame[y0:y1], background[y0:y1])
+	k = int(max(3, width)) | 1
+	fg = cv2.blur(fg, (k, 1))[:, ::4]
+	g = np.diff(fg, axis=0)
+	return np.sign(g) * np.maximum(np.abs(g) - 12, 0)
+
+
+def _cost(ea: np.ndarray, eb: np.ndarray, shifts: np.ndarray) -> np.ndarray:
+	"""Mismatch between eb and ea moved down by each shift: eb[y] against ea[y - s], with
+	fractional shifts interpolated. Only rows both frames show are compared."""
+	h = ea.shape[0]
+	out = np.full(len(shifts), np.inf)
+	for i, s in enumerate(shifts):
+		k = int(np.floor(s))
+		f = float(s - k)
+		if k < 0 or k + 9 >= h:
+			continue
+		# eb[y] for y in [k+1, h): ea[y-k] * (1-f) + ea[y-k-1] * f
+		moved = (1 - f) * ea[1 : h - k] + f * ea[: h - k - 1]
+		out[i] = float(np.abs(eb[k + 1 :] - moved).mean())
+	return out
+
+
+@dataclass
+class _Motion:
+	a: np.ndarray  # a frame
+	b: np.ndarray  # a later frame with different content
+	dt: float  # seconds between them
+
+
+def _distinct(
+	run: _Run, background: np.ndarray, y0: int, y1: int, fps: float, width: float = 9
+) -> list[tuple[float, np.ndarray, np.ndarray]]:
+	"""The frames of a run whose content changed since the frame before: (time, frame, edges).
+	Videos made at a lower frame rate than they are stored at repeat frames, and a repeat
+	shows an earlier moment than its time says."""
+	out = []
+	prev = None
+	for i, f in enumerate(run.frames):
+		e = _edges(f, background, y0, y1, width)
+		if prev is not None:
+			# new content when a fair number of rows changed, measured against each row's own
+			# edges (still parts of the picture, such as sheet music, must not drown the bars)
+			change = np.abs(e - prev).mean(axis=1)
+			energy = (np.abs(e) + np.abs(prev)).mean(axis=1)
+			moved = (change > 0.25 * energy) & (energy > 0.05)
+			if moved.mean() > 0.01:
+				out.append((run.t + i / fps, f, e))
+		prev = e
+	return out
+
+
+def _moving_rows(ea: np.ndarray, eb: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+	"""Blank out rows that did not change between the two frames: sheet music, titles and
+	anything else standing still says nothing about how fast the bars move."""
+	change = np.abs(eb - ea).mean(axis=1)
+	energy = (np.abs(ea) + np.abs(eb)).mean(axis=1) + 1e-6
+	still = (change < 0.2 * energy)[:, None]
+	return np.where(still, 0, ea), np.where(still, 0, eb)
+
+
+def _best_shift(ea: np.ndarray, eb: np.ndarray, centre: float, radius: float) -> float | None:
+	"""Sub-pixel shift near `centre` that best maps ea onto eb, if there is a clear one."""
+	shifts = np.arange(max(0.0, centre - radius), centre + radius + 0.01, 0.1)
+	c = _cost(ea, eb, shifts)
+	if np.isfinite(c).sum() < 10:
+		return None
+	j = int(np.nanargmin(np.where(np.isfinite(c), c, np.nan)))
+	if j == 0 or j == len(c) - 1:
+		return None
+	ref = _cost(ea, eb, np.array([0.0, 0.5 * centre, 1.5 * centre]))
+	ref = ref[np.isfinite(ref)]
+	if len(ref) and c[j] > 0.8 * float(np.median(ref)):
+		return None
+	return float(shifts[j])
+
+
+def _speed(runs: list[_Run], background: np.ndarray, y0: int, y1: int, fps: float, width: float = 9) -> tuple[float, float]:
+	"""Pixels per second the content between rows y0 and y1 moves down, and how clearly
+	(0 = no rigid downward motion at all, 1 = perfect)."""
+	if y1 - y0 < 24 or not runs:
+		return 0.0, 0.0
+	h = y1 - y0
+	pixels = np.arange(0.0, min(h // 2, 160))
+	grid = np.arange(4.0, 3000.0, 1.0)  # px/s
+	total = np.zeros(len(grid))
+	weight = 0.0
+	spans = []
+	for run in runs:
+		ds = _distinct(run, background, y0, y1, fps, width)
+		if len(ds) < 2:
+			continue
+		(ta, _, ea), (tb, _, eb) = ds[0], ds[1]
+		ea, eb = _moving_rows(ea, eb)
+		scale = float(np.abs(ea).mean() + np.abs(eb).mean())
+		if scale < 0.02:
+			continue
+		c = _cost(ea, eb, pixels) / scale
+		ok = np.isfinite(c)
+		if ok.sum() < 10:
+			continue
+		c[~ok] = np.nanmax(c[ok])
+		total += np.interp(grid * (tb - ta), pixels, c, right=float(np.nanmax(c)))
+		weight += 1
+		spans.append((ds[0], ds[-1]))
+	if weight < 3:
+		return 0.0, 0.0
+	total /= weight
+	k = int(np.argmin(total))
+	clarity = float(np.clip(1 - total[k] / max(np.median(total), 1e-6), 0, 1))
+	v = float(grid[k])
+	# refine over the longest span of each run, where a fraction of a pixel per frame adds up
+	ests = []
+	for (ta, _, fa), (tb, _, fb) in spans:
+		dt = tb - ta
+		if dt <= 0:
+			continue
+		ea, eb = _moving_rows(fa, fb)
+		s = _best_shift(ea, eb, v * dt, max(4.0, 0.3 * v * dt))
+		if s is not None:
+			ests.append(s / dt)
+	if DEBUG:
+		order = np.argsort(total)
+		print(
+			f'  speed rows {y0}-{y1}: runs {weight:.0f}, best {v:.0f}px/s clarity {clarity:.2f}',
+			[(int(grid[i]), round(float(total[i]), 3)) for i in order[:3]],
+			f'refined: {len(ests)}',
+			np.round(np.percentile(ests, [10, 50, 90]), 1) if ests else '',
+		)
+	if len(ests) >= 3:
+		v = float(np.median(ests))
+	return v, clarity
+
+
+def _band(runs: list[_Run], background: np.ndarray, top: int, v: float, fps: float, width: float = 9) -> tuple[int, int]:
+	"""Rows above the keyboard whose content falls rigidly at v pixels per second.
+
+	Glow and sparks along the top of the keys, sheet music or titles above the roll, and the
+	keyboard itself do not move with the bars: those rows are left out. Judged on the ends of
+	bars (see _edges), so a slowly changing background does not count against a row."""
+	if v <= 0 or top < 24:
+		return 0, 0
+	h = top - 1  # rows of the edge maps
+	moved = np.zeros(h)
+	still = np.zeros(h)
+	energy = np.zeros(h)
+	n = 0
+	for run in runs:
+		ds = _distinct(run, background, 0, top, fps, width)
+		if len(ds) < 2:
+			continue
+		(ta, _, ea), (tb, _, eb) = ds[0], ds[-1]
+		s = v * (tb - ta)
+		k = int(np.floor(s))
+		f = s - k
+		if k < 1 or k + 2 >= h // 2:
+			continue
+		ea, eb = np.abs(ea), np.abs(eb)
+		ea, eb = cv2.blur(ea, (3, 3)), cv2.blur(eb, (3, 3))
+		pred = (1 - f) * ea[1 : h - k] + f * ea[: h - k - 1]
+		moved[k + 1 :] += np.abs(eb[k + 1 :] - pred).mean(axis=1)
+		moved[: k + 1] += eb[: k + 1].mean(axis=1)
+		still += np.abs(eb - ea).mean(axis=1)
+		energy += (ea + eb).mean(axis=1) / 2
+		n += 1
+	if n < 3:
+		return 0, 0
+	moved, still, energy = moved / n, still / n, energy / n
+	quiet = np.percentile(energy, 20)
+	# a row belongs to the roll when moving explains it (or nothing happens there)
+	good = (moved < 0.6 * still) | (energy < max(0.02, 2 * quiet))
+	# a few rows that happen to disagree do not cut the band; short stretches are not a band
+	good = good.astype(np.uint8).reshape(-1, 1)
+	good = cv2.morphologyEx(good, cv2.MORPH_CLOSE, np.ones((9, 1), np.uint8), borderType=cv2.BORDER_REPLICATE)
+	good = cv2.morphologyEx(good, cv2.MORPH_OPEN, np.ones((7, 1), np.uint8)).ravel() > 0
+	if DEBUG:
+		print('  band: good rows', ''.join('#' if g else '.' for g in good[::8]), 'bad', np.flatnonzero(~good)[:40])
+	# the longest stretch of good rows, preferring ones near the keyboard
+	best, y = (0, 0, -1.0), 0
+	while y < h:
+		if good[y]:
+			y1 = y
+			while y1 + 1 < h and good[y1 + 1]:
+				y1 += 1
+			value = (y1 + 1 - y) * (1 + 0.5 * (y1 + 1) / h)
+			if value > best[2]:
+				best = (y, y1 + 1, value)
+			y = y1 + 1
+		else:
+			y += 1
+	y0, y1 = best[0], best[1]
+	pad = max(2, int(0.02 * (y1 - y0)))
+	return y0 + pad, y1 - pad
+
+
+def analyse(video: Video, start: float = 0.0, end: float | None = None, rows: tuple[int, int] | None = None) -> Scene:
+	end = video.duration if end is None or end > video.duration else end
+	if end <= start:
+		start, end = 0.0, video.duration
+	runs = _sample_runs(video, start, end, SAMPLES)
+	if not runs:
+		msg = 'could not read any frames'
+		raise KeyboardNotFoundError(msg)
+	kb, clean, signature = _locate([r.frames[0] for r in runs], rows)
+	runs = [r for r in runs if shows_keyboard(r.frames[0], kb, signature) and shows_keyboard(r.frames[-1], kb, signature)]
+	fps = video.fps
+	top = kb.top
+	# first guess at the speed from everything above the keys, then the rows that move with it
+	v, clarity = _speed(runs, clean, int(top * 0.05), int(top * 0.97), fps, 0.8 * kb.white_width)
+	y0 = y1 = 0
+	if v > 0 and clarity > 0.1:
+		y0, y1 = _band(runs, clean, top, v, fps, 0.8 * kb.white_width)
+		if y1 - y0 >= 24:
+			v2, clarity2 = _speed(runs, clean, y0, y1, fps, 0.8 * kb.white_width)
+			if v2 > 0 and clarity2 > 0.1:
+				v = v2
+		else:
+			v = 0.0
+	else:
+		v = 0.0
+	return Scene(kb, clean, v, (y0, y1), top, signature, fps)

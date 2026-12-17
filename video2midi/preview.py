@@ -1,9 +1,10 @@
 """A rough, running picture of a conversion while it reads the video, for the live view.
 
-Every frame read is compared with the idle keyboard (the clean picture the keyboard was found
-in). Every so often the keys lit so far are turned into notes with the same thresholds `detect`
-uses, worked out from what has been read. The final notes come from `detect` and the falling
-bars once the whole video is read; these are only a preview of them.
+Every frame read is looked at just above the keyboard, at the bottom of the band where the
+falling bars are seen clearly: a key whose lane there differs plainly from the rest of that
+row has a bar about to reach it. Runs of such frames are shown as notes. The final notes come
+from the whole rebuilt roll (roll.py, notes.py) once the video is read; these are only a
+preview of them.
 """
 
 from __future__ import annotations
@@ -15,16 +16,17 @@ from typing import TYPE_CHECKING
 import cv2
 import numpy as np
 
-from .notes import _hysteresis, _threshold, to_lab
+from .notes import to_lab
 
 if TYPE_CHECKING:
 	from .keyboard import Keyboard
-	from .notes import Settings
+	from .scene import Scene
 
 WARMUP = 1.0  # seconds of video before the first notes are shown
-WORK_SHARE = 0.15  # spend at most this share of the time on refreshing the preview
 MIN_INTERVAL = 0.4  # seconds between refreshes
 FRAME_WIDTH = 640  # the picture of the current frame is scaled down to this
+LIT = 25.0  # colour distance from the rest of the row that counts as a bar
+MIN_DURATION = 0.04
 
 
 def _hex(bgr: np.ndarray) -> str:
@@ -33,7 +35,7 @@ def _hex(bgr: np.ndarray) -> str:
 
 
 class LivePreview:
-	"""Filled by `extract` as it reads; `state` and `jpeg` can be called from other threads."""
+	"""Filled by `convert` as it reads; `state`, `notes` and `jpeg` can be called from other threads."""
 
 	def __init__(self) -> None:
 		self._lock = threading.Lock()
@@ -43,58 +45,106 @@ class LivePreview:
 		self.start = 0.0
 		self.end = 0.0
 		self._notes: list[list] = []  # pitch, start, end, colour, open
+		self._open: dict[int, list] = {}  # key index -> note being drawn
 		self._frame: np.ndarray | None = None
 		self._frame_index = 0
 		self._jpeg: tuple[int, bytes] | None = None
-		self._lit = np.zeros(0, bool)  # keys lit in the last frame
-		self._dist: list[np.ndarray] = []
-		self._bgr: list[np.ndarray] = []
-		self._times: list[float] = []
-		self._on: np.ndarray | None = None
-		self._off: np.ndarray | None = None
+		self._lit = np.zeros(0, bool)
 		self._wall0 = 0.0
 		self._wall1: float | None = None  # when reading finished
 		self._next = 0.0
-		self._cost = 0.0
+		self._rows = np.zeros(0, int)
+		self._lead = 0.0
+		self._x0 = np.zeros(0, int)
+		self._x1 = np.zeros(0, int)
+		self._black = np.zeros(0, bool)
+		self._white_beside: list[list[int]] = []
 
-	def begin(self, kb: Keyboard, image: np.ndarray, start: float, end: float, settings: Settings) -> None:
+	def begin(self, kb: Keyboard, scene: Scene, start: float, end: float) -> None:
 		self.kb = kb
 		self.start, self.end, self.time = start, end, start
-		self._settings = settings
-		self._black = np.array([k.black for k in kb.keys])
-		self._idle = to_lab(kb.colors(image))
+		y0, y1 = scene.band
+		y = max(y0, y1 - 4)
+		self._rows = np.arange(max(y0, y - 2), y + 1)
+		# a bar seen there reaches the keys this much later
+		self._lead = (scene.hit - float(self._rows.mean())) / max(scene.speed, 1e-6)
+		# a black key's middle; a white key's part between the black keys beside it
+		x0, x1 = [], []
+		keys = kb.keys
+		for i, k in enumerate(keys):
+			if k.black:
+				h = 0.25 * (k.x1 - k.x0)
+				a, b = k.center - h, k.center + h
+			else:
+				a, b = k.x0, k.x1
+				if i > 0 and keys[i - 1].black:
+					a = max(a, keys[i - 1].x1)
+				if i + 1 < len(keys) and keys[i + 1].black:
+					b = min(b, keys[i + 1].x0)
+				m, h = (a + b) / 2, 0.3 * max(b - a, 1.0)
+				a, b = m - h, m + h
+			x0.append(a)
+			x1.append(b)
+		self._x0 = np.floor(np.array(x0)).astype(int)
+		self._x1 = np.maximum(self._x0 + 1, np.ceil(np.array(x1)).astype(int))
+		self._black = np.array([k.black for k in keys])
+		self._white_beside = [
+			[j for j in (i - 1, i + 1) if 0 <= j < len(keys) and not keys[j].black] if k.black else []
+			for i, k in enumerate(keys)
+		]
 		self._lit = np.zeros(len(kb.keys), bool)
+		self._open = {}
 		self._wall0 = time.monotonic()
 		self._next = self._wall0 + MIN_INTERVAL
 
-	def add(self, t: float, colors: np.ndarray, frame: np.ndarray) -> None:
-		"""One frame read: `colors` is `Keyboard.colors(frame)`."""
-		lab = to_lab(colors)
-		# whole-keyboard brightness changes (fades, pulsing glow), as in `detect`
-		for cls in (False, True):
-			idx = self._black == cls
-			if idx.any():
-				lab[idx, 0] -= np.median(lab[idx, 0] - self._idle[idx, 0])
-		d = np.linalg.norm(lab - self._idle, axis=1).astype(np.float32)
-		self._dist.append(d)
-		self._bgr.append(colors.astype(np.float32))
-		self._times.append(t)
-		lit = d > self._on if self._on is not None else np.zeros(len(d), bool)
-		if lit.mean() > 0.5:
+	def add(self, t: float, frame: np.ndarray) -> None:
+		"""One frame read (shown at video time t)."""
+		if self.kb is None:
+			return
+		strip = frame[self._rows].astype(np.float32).mean(axis=0)  # (width, 3)
+		cs = np.concatenate((np.zeros((1, 3), np.float32), np.cumsum(strip, axis=0)))
+		x1 = np.minimum(self._x1, len(strip))
+		x0 = np.minimum(self._x0, x1 - 1)
+		bgr = (cs[x1] - cs[x0]) / (x1 - x0)[:, None]
+		lab = to_lab(bgr.astype(np.uint8)[None])[0]
+		d = np.linalg.norm(lab - np.median(lab, axis=0), axis=1)
+		lit = d > LIT
+		# a black key's lane lies over the white keys' bars: lit only in a colour of its own
+		for k in np.flatnonzero(lit & self._black):
+			# (the same colour, or a mix of that bar and the background: the edge of it)
+			if any(lit[j] and (np.linalg.norm(lab[k] - lab[j]) < LIT or d[k] < 0.75 * d[j]) for j in self._white_beside[k]):
+				lit[k] = False
+		if lit.mean() > 0.5:  # a flash or a cut, not bars
 			lit[:] = False
+		tau = t + self._lead
 		with self._lock:
 			self.time = t
 			self._frame = frame
 			self._frame_index += 1
 			self._lit = lit
+			for k in np.flatnonzero(lit):
+				if k in self._open:
+					self._open[k][2] = tau
+				else:
+					self._open[k] = [self.kb.keys[k].note, tau, tau, _hex(bgr[k]), True]
+			for k in [k for k in self._open if not lit[k]]:
+				n = self._open.pop(k)
+				if n[2] - n[1] >= MIN_DURATION:
+					n[4] = False
+					self._notes.append(n)
 		now = time.monotonic()
 		if now >= self._next and t - self.start >= WARMUP:
 			self.refresh()
-			self._cost = time.monotonic() - now
-			self._next = time.monotonic() + max(MIN_INTERVAL, self._cost / WORK_SHARE)
+			self._next = now + MIN_INTERVAL
 
 	def finish(self) -> None:
 		"""The whole video has been read."""
+		with self._lock:
+			for n in self._open.values():
+				if n[2] - n[1] >= MIN_DURATION:
+					n[4] = False
+					self._notes.append(n)
+			self._open = {}
 		self.refresh()
 		self.jpeg()
 		self.release()
@@ -104,51 +154,11 @@ class LivePreview:
 		with self._lock:
 			if self._wall1 is None:
 				self._wall1 = time.monotonic()
-			self._dist, self._bgr, self._times = [], [], []
 			self._frame = None
 
 	def refresh(self) -> None:
-		"""Turn the keys lit so far into notes."""
-		if len(self._times) < 2:
-			return
-		dist = np.stack(self._dist)
-		times = np.array(self._times)
-		on = np.zeros(dist.shape[1], np.float32)
-		off = np.zeros(dist.shape[1], np.float32)
-		for cls in (False, True):
-			idx = self._black == cls
-			if not idx.any():
-				continue
-			vals = dist[:, idx].ravel()
-			med = float(np.median(vals))
-			sigma = 1.4826 * float(np.median(np.abs(vals - med))) + 0.5
-			floor = max(med + 6 * sigma, 8.0)
-			t_on = max(_threshold(vals, floor), floor) / self._settings.sensitivity
-			on[idx] = t_on
-			off[idx] = max(0.75 * t_on, med + 3 * sigma)
-		pressed = np.zeros(dist.shape, bool)
-		for k in range(dist.shape[1]):
-			pressed[:, k] = _hysteresis(dist[:, k], on[k], off[k])
-		pressed[pressed.mean(1) > 0.5] = False
-
-		frame_dt = float(np.median(np.diff(times)))
-		min_frames = max(1, int(round(self._settings.min_duration / frame_dt)))
-		bgr = np.stack(self._bgr)
-		padded = np.zeros((len(times) + 2, dist.shape[1]), np.int8)
-		padded[1:-1] = pressed
-		notes = []
-		for k, key in enumerate(self.kb.keys):
-			edges = np.flatnonzero(np.diff(padded[:, k]))
-			for a, b in zip(edges[::2], edges[1::2]):
-				if b - a < min_frames and b < len(times):
-					continue
-				still = bool(b >= len(times))
-				end = times[-1] + frame_dt if still else times[b]
-				notes.append([key.note, round(float(times[a]), 3), round(float(end), 3), _hex(bgr[a:b, k].mean(0)), still])
-		notes.sort(key=lambda n: (n[1], n[0]))
 		with self._lock:
-			self._on, self._off = on, off
-			self._notes = notes
+			self._notes.sort(key=lambda n: (n[1], n[0]))
 			self.version += 1
 
 	def state(self) -> dict:
@@ -164,16 +174,19 @@ class LivePreview:
 				'frame': self._frame_index,
 				'low': self.kb.keys[0].note if self.kb else 21,
 				'high': self.kb.keys[-1].note if self.kb else 108,
-				'count': len(self._notes),
+				'count': len(self._notes) + len(self._open),
 				'reading': self._wall1 is None,
 			}
 
 	def notes(self) -> list[list]:
 		with self._lock:
-			return list(self._notes)
+			out = [[n[0], round(n[1], 3), round(n[2], 3), n[3], n[4]] for n in self._notes]
+			out += [[n[0], round(n[1], 3), round(max(n[2], self.time), 3), n[3], True] for n in self._open.values()]
+		out.sort(key=lambda n: (n[1], n[0]))
+		return out
 
 	def jpeg(self) -> bytes | None:
-		"""The last frame read, scaled down, with the keys lit in it marked."""
+		"""The last frame read, scaled down, with the lanes of the keys about to be played marked."""
 		with self._lock:
 			frame, index, lit = self._frame, self._frame_index, self._lit
 			if self._jpeg and self._jpeg[0] == index:
@@ -182,11 +195,11 @@ class LivePreview:
 			return self._jpeg[1] if self._jpeg else None
 		scale = min(1.0, FRAME_WIDTH / frame.shape[1])
 		img = cv2.resize(frame, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA) if scale < 1 else frame.copy()
+		y = int(self._rows.mean() * scale)
 		for k in np.flatnonzero(lit):
 			key = self.kb.keys[k]
-			y0, y1 = self.kb.black_rows if key.black else self.kb.white_rows
-			a = (int(key.x0 * scale), int(y0 * scale))
-			b = (max(int(key.x1 * scale) - 1, a[0] + 1), int(y1 * scale))
+			a = (int(key.x0 * scale), y - 3)
+			b = (max(int(key.x1 * scale) - 1, a[0] + 1), y + 3)
 			cv2.rectangle(img, a, b, (20, 20, 20), 3)
 			cv2.rectangle(img, a, b, (255, 255, 255), 1)
 		ok, buf = cv2.imencode('.jpg', img, [cv2.IMWRITE_JPEG_QUALITY, 80])

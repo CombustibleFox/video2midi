@@ -1,27 +1,29 @@
-"""Turn per-key colour traces into notes.
+"""Read the notes off the rebuilt piano roll (see roll.py).
 
-Every key is compared with its own idle appearance, so lighting gradients,
-watermarks and labels printed on keys cancel out. A key counts as pressed when
-its colour moves far enough from idle; the threshold comes from the video
-itself (the gap between "idle noise" and "lit"), separately for white and black
-keys. Hands/tracks come from clustering the hue of the lit keys.
+Every cell of the roll is compared with the roll's background there (a running median, so
+slowly changing backgrounds are fine), which says how likely a bar covers it. Each key draws
+its bar as a rectangle: a white key's about as wide as the key, a black key's narrower and on
+top, reaching over the edges of the white keys either side. For every row of the roll the set
+of keys whose rectangles best explain the cells is found exactly (each cell lies under at most
+a white key and a black key next to it, so a Viterbi pass along the keyboard does it), and the
+widths of the rectangles are learnt from the video. A run of rows where a key is on is a note;
+two bars of one key in a row are told apart by the gap between them.
 """
 
 from __future__ import annotations
 
+import warnings
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 import cv2
 import numpy as np
 
-if TYPE_CHECKING:
-	from collections.abc import Callable
+from .roll import CELLS
 
-	from .bars import BarBand
+if TYPE_CHECKING:
 	from .keyboard import Keyboard
-	from .preview import LivePreview
-	from .video import Video
+	from .roll import Roll
 
 
 @dataclass
@@ -39,351 +41,430 @@ class Note:
 
 @dataclass
 class Settings:
-	sensitivity: float = 1.0  # >1 detects fainter presses, <1 is stricter
+	sensitivity: float = 1.0  # >1 detects fainter bars, <1 is stricter
 	min_duration: float = 0.03  # seconds; shorter blips are dropped
-	hue_tolerance: float = 30.0  # degrees; lit colours closer than this are one track
+	hue_tolerance: float = 30.0  # degrees; bar colours closer than this are one track
 	split_at: int | None = None  # put notes below this pitch on their own track
 	single_track: bool = False
-	follow_bars: bool = True  # time notes by the bars falling onto the keys, where the video has them
-
-
-def extract(
-	video: Video,
-	kb: Keyboard,
-	start: float = 0.0,
-	end: float | None = None,
-	progress: Callable[[float], None] | None = None,
-	band: BarBand | None = None,
-	live: LivePreview | None = None,
-) -> tuple[np.ndarray, np.ndarray]:
-	"""Decode the video and return (times, BGR colour of each key per frame). `band`, if given,
-	also samples the falling bars above the keys; `live` is kept up to date with what was read."""
-	times, colors = [], []
-	total = ((end if end is not None else video.duration) - start) or 1
-	for i, (t, frame) in enumerate(video.frames(start, end)):
-		times.append(t)
-		colors.append(kb.colors(frame))
-		if live is not None:
-			live.add(t, colors[-1], frame)
-		if band is not None:
-			band.add(frame)
-		if progress and i % 50 == 0:
-			progress(min((t - start) / total, 1.0))
-	if progress:
-		progress(1.0)
-	if not times:
-		return np.zeros(0), np.zeros((0, len(kb.keys), 3), np.float32)
-	return np.array(times), np.stack(colors)
+	follow_bars: bool = True  # kept for compatibility: notes always come from the bars now
 
 
 def to_lab(bgr: np.ndarray) -> np.ndarray:
 	shape = bgr.shape
-	flat = (bgr.reshape(-1, 1, 3) / 255).astype(np.float32)
+	flat = (bgr.reshape(-1, 1, 3).astype(np.float32) / 255).astype(np.float32)
 	return cv2.cvtColor(flat, cv2.COLOR_BGR2LAB).reshape(shape)
 
 
-def _threshold(values: np.ndarray, floor: float) -> float:
-	"""Distance that separates idle keys from lit ones.
+def _background(lab: np.ndarray, rows_per_window: int) -> np.ndarray:
+	"""The colour behind the bars, for every cell of the roll.
 
-	Idle samples pile up near zero with a tail (compression noise, glow from
-	neighbours); lit samples form one or more bumps further out (one per hand
-	colour). Find the first clear bump above the noise floor and cut at the
-	emptiest part of the histogram below it.
-	"""
-	top = float(np.percentile(values, 99.95))
-	n = int(np.ceil(top)) + 2
-	lo = int(np.ceil(floor))
-	if n - lo < 6:
-		return floor * 1.5  # nothing is ever clearly lit
-	hist, _ = np.histogram(values, bins=n, range=(0, n))
-	kernel = np.exp(-0.5 * (np.arange(-4, 5) / 1.5) ** 2)
-	h = np.convolve(hist.astype(float), kernel / kernel.sum(), 'same')
-	peaks = []  # (position, mass, valley height)
-	for p in range(lo + 1, n - 1):
-		if h[p] > h[p - 1] and h[p] >= h[p + 1]:
-			valley = h[lo:p].min()
-			if h[p] >= 3 * valley:
-				peaks.append((p, hist[max(p - 3, 0) : p + 4].sum(), valley))
-	if not peaks:
-		return floor * 1.5
-	biggest = max(m for _, m, _ in peaks)
-	p, _, valley = next(pk for pk in peaks if pk[1] >= 0.2 * biggest)
-	low = np.flatnonzero(h[lo:p] <= valley + 0.05 * (h[p] - valley))
-	return float(lo + np.median(low))
-
-
-def _baseline(lab: np.ndarray, black: np.ndarray) -> np.ndarray:
-	"""Idle colour of every key: its median, unless the key is lit most of the time."""
-	base = np.median(lab, axis=0)
-	for cls in (False, True):
-		idx = np.flatnonzero(black == cls)
-		if not idx.size:
-			continue
-		ref = np.median(base[idx], axis=0)
-		for k in idx:
-			if np.linalg.norm(base[k] - ref) > 25:
-				near = lab[np.linalg.norm(lab[:, k] - ref, axis=1) < 20, k]
-				base[k] = np.median(near, axis=0) if len(near) > 0.05 * len(lab) else ref
-	return base
+	At any moment most keys are not playing, so the median across all cells of a row is the
+	background there, however it changes over time. On top of that each cell gets its own
+	steady offset (lines drawn behind the bars, vignettes, a picture that differs across the
+	roll), learnt over windows of the roll from the rows where that cell looks like background:
+	a key held most of the time would otherwise make its own bar look like background."""
+	n = len(lab)
+	row = np.median(lab, axis=1, keepdims=True)  # (rows, 1, 3)
+	diff = lab - row
+	near = np.linalg.norm(diff, axis=2) < 12  # (rows, cells): looks like the row's background
+	starts = np.arange(0, n, max(1, rows_per_window // 2))
+	centres, offs = [], []
+	for s in starts:
+		a, b = max(0, s - rows_per_window // 2), min(n, s + rows_per_window // 2)
+		d, m = diff[a:b:2], near[a:b:2]
+		cnt = m.sum(axis=0)
+		masked = np.where(m[..., None], d, np.nan)
+		with warnings.catch_warnings():
+			warnings.simplefilter('ignore', RuntimeWarning)
+			off = np.nanmedian(masked, axis=0)
+		off[cnt < 5] = 0
+		offs.append(np.nan_to_num(off))
+		centres.append((a + b) / 2)
+	if len(offs) == 1:
+		return row + offs[0][None]
+	centres = np.array(centres)
+	offs = np.stack(offs)
+	idx = np.clip(np.searchsorted(centres, np.arange(n)) - 1, 0, len(centres) - 2)
+	w = np.clip((np.arange(n) - centres[idx]) / np.maximum(centres[idx + 1] - centres[idx], 1e-6), 0, 1)[:, None, None]
+	return row + offs[idx] * (1 - w) + offs[idx + 1] * w
 
 
-def _hysteresis(dist: np.ndarray, on: float, off: float) -> np.ndarray:
-	"""Boolean mask: above `off`, in stretches that reach `on` at least once."""
-	weak = dist > off
-	strong = np.concatenate([[0], np.cumsum(dist > on)])
-	out = np.zeros_like(weak)
-	padded = np.concatenate([[False], weak, [False]]).astype(np.int8)
-	edges = np.flatnonzero(np.diff(padded))
-	for a, b in zip(edges[::2], edges[1::2]):
-		if strong[b] > strong[a]:
-			out[a:b] = True
+def _threshold(d: np.ndarray, sensitivity: float) -> float:
+	"""Distance from the background that means a bar: the valley between the pile of
+	background samples near zero and the bars further out (Otsu on what is not plainly
+	background), not below a floor that compression noise never reaches."""
+	vals = d[np.isfinite(d)].ravel()
+	if len(vals) > 400000:
+		vals = vals[:: len(vals) // 400000 + 1]
+	floor = 8.0
+	hist, edges = np.histogram(np.clip(vals, 0, 120), bins=240, range=(0, 120))
+	centres = (edges[:-1] + edges[1:]) / 2
+	# Otsu
+	w0 = np.cumsum(hist)
+	w1 = w0[-1] - w0
+	m0 = np.cumsum(hist * centres) / np.maximum(w0, 1)
+	m1 = (np.sum(hist * centres) - np.cumsum(hist * centres)) / np.maximum(w1, 1)
+	between = w0 * w1 * (m0 - m1) ** 2
+	t = float(centres[int(np.argmax(between))])
+	t = float(np.clip(t, floor, 45.0))
+	return t / max(sensitivity, 0.2)
+
+
+def _fill_outlines(p: np.ndarray, cells_per_key: float, info: dict) -> np.ndarray:
+	"""Some videos draw bars as outlines only. Their insides are holes in the map of what is
+	bar: enclosed, and no wider than a key. When such holes make up a good part of the bars,
+	the video is drawn that way and the holes are filled; otherwise nothing changes (a gap
+	enclosed by other bars must stay a gap)."""
+	mask = (p > 0.5).astype(np.uint8)
+	on = int(mask.sum())
+	if on == 0:
+		return p
+	_, labels, st, _ = cv2.connectedComponentsWithStats(1 - mask, connectivity=4)
+	h, w = mask.shape
+	hole = (st[:, 0] > 0) & (st[:, 1] > 0) & (st[:, 0] + st[:, 2] < w) & (st[:, 1] + st[:, 3] < h)
+	hole &= st[:, 2] <= 1.3 * cells_per_key
+	hole[0] = False
+	area = int(st[hole, 4].sum())
+	if area < 0.05 * on:
+		return p
+	info['outlined'] = 'yes'
+	out = p.copy()
+	out[hole[labels]] = 1.0
 	return out
 
 
-def _hue(lab: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-	a, b = lab[..., 1], lab[..., 2]
-	return np.degrees(np.arctan2(b, a)) % 360, np.hypot(a, b)
+PRICE = 0.3  # share of a bar's area that must be explained for its key to be on
+PRICE_BLACK = PRICE
 
 
-def _cluster_hues(hues: np.ndarray, weights: np.ndarray, tolerance: float) -> np.ndarray:
-	"""Centres of the hue groups (degrees), found as peaks of a circular histogram."""
-	hist = np.bincount(np.round(hues).astype(int) % 360, weights=weights, minlength=360)
-	kernel = np.exp(-0.5 * (np.arange(-30, 31) / (tolerance / 4)) ** 2)
-	smooth = np.convolve(np.concatenate([hist[-30:], hist, hist[:30]]), kernel, 'same')[30:-30]
-	peaks = []
-	for h in np.argsort(smooth)[::-1]:
-		if smooth[h] < 0.08 * smooth.max():
-			break
-		if all(min(abs(h - p), 360 - abs(h - p)) > tolerance for p in peaks):
-			peaks.append(int(h))
-	return np.array(peaks, dtype=float)
+@dataclass
+class _Geometry:
+	white_trim: float  # white bars leave this share of a white key free on either side
+	black_scale: float  # black bars are this share of a black key's width
+	cover: np.ndarray  # (keys, cells) share of each cell under each key's bar
 
 
-def _circ(a: np.ndarray, b: np.ndarray) -> np.ndarray:
-	d = np.abs(a - b) % 360
-	return np.minimum(d, 360 - d)
-
-
-def _hand_groups(hue: np.ndarray, chroma: np.ndarray, pressed: np.ndarray, black: np.ndarray, tolerance: float) -> np.ndarray:
-	"""Colour group of every (frame, key) sample.
-
-	White and black keys are clustered separately because renderers usually
-	light black keys in a darker or shifted shade of the same hand colour; each
-	black-key group is then matched to the nearest white-key group. Lit samples
-	with almost no colour (white/grey highlights) share one extra group.
-	"""
-	colourful = chroma > 12
-
-	def centres(mask: np.ndarray) -> np.ndarray:
-		sel = pressed & mask[None, :] & colourful
-		return _cluster_hues(hue[sel], chroma[sel], tolerance) if sel.any() else np.zeros(0)
-
-	white_c, black_c = centres(~black), centres(black)
-	merged = list(white_c)
-	black_map = []
-	for c in black_c:
-		if len(white_c) and _circ(white_c, c).min() <= 60:
-			black_map.append(int(np.argmin(_circ(white_c, c))))
-		else:
-			merged.append(c)
-			black_map.append(len(merged) - 1)
-	grey = len(merged)
-	groups = np.full(hue.shape, grey)
-	# A hand that seldom plays black keys may have too few lit black-key samples to form a group of
-	# its own; its black keys still take the white-key colour they are close to.
-	extra = [i for i, c in enumerate(white_c) if i not in black_map and (not len(black_c) or _circ(black_c, c).min() > 60)]
-	black_cs = np.array([*black_c, *(white_c[i] for i in extra)])
-	black_map = [*black_map, *extra]
-	for cls, cs, mapping in ((False, white_c, list(range(len(white_c)))), (True, black_cs, black_map)):
-		idx = black == cls
-		if len(cs) and idx.any():
-			nearest = np.argmin(_circ(hue[:, idx, None], cs), axis=-1)
-			groups[:, idx] = np.where(colourful[:, idx], np.array(mapping)[nearest], grey)
-	return groups
-
-
-def detect(
-	times: np.ndarray,
-	colors: np.ndarray,
-	kb: Keyboard,
-	settings: Settings | None = None,
-	info: dict | None = None,
-) -> list[Note]:
-	"""Find notes in the per-key colour traces produced by `extract`.
-
-	`info`, if given, is filled with the thresholds used and similar diagnostics.
-	"""
-	settings = settings or Settings()
-	if len(times) < 2:
-		return []
-	black = np.array([k.black for k in kb.keys])
-	lab = to_lab(colors)
-	base = _baseline(lab, black)
-
-	# Cancel whole-keyboard brightness changes (fades, pulsing glow) with the
-	# per-frame median lightness shift; most keys are idle at any moment.
-	for cls in (False, True):
-		idx = black == cls
-		if idx.any():
-			lab[:, idx, 0] -= np.median(lab[:, idx, 0] - base[None, idx, 0], axis=1, keepdims=True)
-
-	dist = np.linalg.norm(lab - base[None], axis=2)  # (frames, keys), CIE76 delta E
-
-	on = np.zeros(len(kb.keys))
-	off = np.zeros(len(kb.keys))
-	for cls in (False, True):
-		idx = black == cls
-		if not idx.any():
-			continue
-		vals = dist[:, idx].ravel()
-		med = float(np.median(vals))
-		sigma = 1.4826 * float(np.median(np.abs(vals - med))) + 0.5
-		floor = max(med + 6 * sigma, 8.0)
-		t_on = max(_threshold(vals, floor), floor) / settings.sensitivity
-		on[idx] = t_on
-		off[idx] = max(0.75 * t_on, med + 3 * sigma)
-		if info is not None:
-			info['black_threshold' if cls else 'white_threshold'] = round(t_on, 1)
-
-	pressed = np.zeros_like(dist, dtype=bool)
-	for k in range(len(kb.keys)):
-		pressed[:, k] = _hysteresis(dist[:, k], on[k], off[k])
-
-	# Frames where most of the keyboard changed at once are cuts, fades or
-	# overlays rather than music.
-	bad = pressed.mean(1) > 0.5
-	pressed[bad] = False
-	if info is not None:
-		info['skipped_frames'] = int(bad.sum())
-
-	hue, chroma = _hue(lab)
-	groups = np.zeros(dist.shape, int)
-	if not settings.single_track:
-		groups = _hand_groups(hue, chroma, pressed, black, settings.hue_tolerance)
-
-	frame_dt = float(np.median(np.diff(times)))
-	min_frames = max(1, int(round(settings.min_duration / frame_dt)))
-	notes: list[Note] = []
+def _coverage(kb: Keyboard, edges: np.ndarray, white_trim: float, black_scale: float) -> np.ndarray:
+	ww = kb.white_width
+	cover = np.zeros((len(kb.keys), len(edges) - 1))
+	widths = np.diff(edges)
 	for k, key in enumerate(kb.keys):
-		col = pressed[:, k]
-		padded = np.concatenate([[False], col, [False]]).astype(np.int8)
-		edges = np.flatnonzero(np.diff(padded))
-		for a, b in zip(edges[::2], edges[1::2]):
-			# Split where the colour switches hands for at least two frames
-			# (one hand releases a key while the other strikes it).
-			g = groups[a:b, k]
-			cuts = [a]
-			current = np.bincount(g[:2]).argmax()
-			i = a
-			while i < b - 1:
-				if groups[i, k] != current and i + 2 <= b and (groups[i : i + 2, k] == groups[i, k]).all():
-					current = groups[i, k]
-					cuts.append(i)
-				i += 1
-			cuts.append(b)
-			for s, e in zip(cuts[:-1], cuts[1:]):
-				if e - s < min_frames:
-					continue
-				bgr = np.median(colors[s:e, k], axis=0)
-				end_t = times[e] if e < len(times) else times[-1] + frame_dt
-				notes.append(
-					Note(
-						key.note,
-						float(times[s]),
-						float(end_t),
-						tuple(int(round(c)) for c in bgr),
-						int(np.bincount(groups[s:e, k]).argmax()),
-					)
-				)
+		if key.black:
+			h = black_scale * (key.x1 - key.x0) / 2
+			a, b = key.center - h, key.center + h
+		else:
+			a, b = key.x0 + white_trim * ww, key.x1 - white_trim * ww
+		cover[k] = np.clip(np.minimum(b, edges[1:]) - np.maximum(a, edges[:-1]), 0, None) / widths
+	return cover
 
-	notes = restrikes(notes, frame_dt, info)
-	_assign_tracks(notes, settings)
-	notes.sort(key=lambda n: (n.start, n.pitch))
+
+class _Explainer:
+	"""Finds, for rows of cell probabilities p (rows, cells), the keys whose bars explain them
+		best in the squared-error sense, plus a price for every key that is on: a share of its bar's
+	area, so a key needs a good part of its bar covered before it counts (glows and shadows at
+	the edge of a neighbour's bar do not)."""
+
+	def __init__(self, cover: np.ndarray, price: float | np.ndarray, relative: bool = True) -> None:
+		nk, nc = cover.shape
+		self.nk = nk
+		self.price = price * cover.sum(axis=1) if relative else np.full(nk, price, float)
+		only = np.zeros((nc, nk))
+		pa = np.zeros((nc, max(nk - 1, 1)))  # shared with the next key: fraction of key k
+		pb = np.zeros((nc, max(nk - 1, 1)))  # ... fraction of key k+1
+		for c in range(nc):
+			ks = np.flatnonzero(cover[:, c] > 0.02)
+			if len(ks) == 1:
+				only[c, ks[0]] = cover[ks[0], c]
+			elif len(ks) == 2 and ks[1] == ks[0] + 1:
+				pa[c, ks[0]] = cover[ks[0], c]
+				pb[c, ks[0]] = cover[ks[1], c]
+			elif len(ks) >= 2:  # unusual overlap: give the cell to the key covering most of it
+				k = ks[np.argmax(cover[ks, c])]
+				only[c, k] = cover[k, c]
+		pm = np.maximum(pa, pb)
+		self.only, self.pa, self.pb, self.pm = only, pa, pb, pm
+		self.only_sq = (only**2).sum(axis=0)
+		self.pa_sq, self.pb_sq, self.pm_sq = (pa**2).sum(axis=0), (pb**2).sum(axis=0), (pm**2).sum(axis=0)
+
+	def solve(self, p: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+		"""(states (rows, keys) bool, cost (rows,))."""
+		n = len(p)
+		u1 = self.only_sq[None, :] - 2 * (p @ self.only) + self.price[None, :]  # key on, its own cells
+		ca = self.pa_sq[None, :] - 2 * (p @ self.pa)  # k on, k+1 off, shared cells
+		cb = self.pb_sq[None, :] - 2 * (p @ self.pb)  # k off, k+1 on
+		cm = self.pm_sq[None, :] - 2 * (p @ self.pm)  # both on
+		nk = self.nk
+		back = np.zeros((n, nk, 2), np.int8)
+		v0 = np.zeros(n)
+		v1 = u1[:, 0].copy()
+		for k in range(1, nk):
+			# from state s of key k-1 to state t of key k
+			c00 = v0
+			c10 = v1 + ca[:, k - 1]
+			c01 = v0 + cb[:, k - 1]
+			c11 = v1 + cm[:, k - 1]
+			b0 = c10 < c00
+			b1 = c11 < c01
+			nv0 = np.where(b0, c10, c00)
+			nv1 = np.where(b1, c11, c01) + u1[:, k]
+			back[:, k, 0], back[:, k, 1] = b0, b1
+			v0, v1 = nv0, nv1
+		states = np.zeros((n, nk), bool)
+		s = v1 < v0
+		cost = np.where(s, v1, v0)
+		for k in range(nk - 1, -1, -1):
+			states[:, k] = s
+			if k:
+				s = np.where(s, back[:, k, 1], back[:, k, 0]).astype(bool)
+		return states, cost
+
+
+def _learn_geometry(kb: Keyboard, edges: np.ndarray, p: np.ndarray) -> _Geometry:
+	"""Try bar widths and keep the ones that explain the busiest rows best (with the same small
+	price for every key, so that narrow bars are not favoured for being cheap)."""
+	busy = np.flatnonzero((p > 0.5).sum(axis=1) >= 2)
+	if len(busy) > 4000:
+		busy = busy[np.linspace(0, len(busy) - 1, 4000).astype(int)]
+	sample = p[busy] if len(busy) else p[:1]
+	best = None
+	for wt in (-0.1, -0.05, 0.0, 0.04, 0.08, 0.12, 0.16, 0.2, 0.28):
+		for bs in (0.5, 0.7, 0.85, 1.0, 1.15):
+			cover = _coverage(kb, edges, wt, bs)
+			_, cost = _Explainer(cover, 0.5, relative=False).solve(sample)
+			total = float(cost.sum())
+			if best is None or total < best[0]:
+				best = (total, wt, bs, cover)
+	_, wt, bs, cover = best
+	return _Geometry(wt, bs, cover)
+
+
+def _segments(on: np.ndarray, level: np.ndarray, seam: np.ndarray, min_rows: int) -> list[tuple[int, int, bool]]:
+	"""Bars of one key: (first row, end row, whether it starts at a seam).
+
+	Runs of `on` are joined when the key's own cells never look like background between them
+	(`level`: their mean bar probability per row): a letter, an outline or a sparkle printed on a
+	bar does not cut it in two, while the gap between two bars of a key is background. Then they
+	are cut at seams (`seam`): the darker outlines between two bars of a key struck again at
+	once. Pieces shorter than `min_rows` are dropped.
+
+	Bars are not cut where their colour changes: on the test videos that was nearly always a
+	letter, a highlight or a texture on the bar, hardly ever the other hand's bar with no gap."""
+	on = on.astype(np.int8)
+	edges = np.flatnonzero(np.diff(np.concatenate(([0], on, [0]))))
+	merged: list[list[int]] = []
+	for a, b in zip(edges[::2], edges[1::2]):
+		if merged and level[merged[-1][1] : a].min() >= 0.5:
+			merged[-1][1] = b
+		else:
+			merged.append([a, b])
+	out = []
+	for a, b in merged:
+		inner = np.flatnonzero(seam[a:b]) + a
+		cuts = [a]
+		for r in inner:
+			if r == cuts[-1]:
+				cuts[-1] = r + 1  # the seam itself belongs to neither bar
+			else:
+				cuts += [r, r + 1]
+		cuts.append(b)
+		pieces = list(zip(cuts[::2], cuts[1::2]))
+		for i, (x, y) in enumerate(pieces):
+			if y - x >= min_rows:
+				out.append((x, y, i > 0 or x > a))
+	return out
+
+
+def _seams(lab: np.ndarray, width: int, depth: float = 10.0) -> np.ndarray:
+	"""Rows (of `lab`: a key's own cells, (rows, cells, 3)) crossed by a narrow dark line, no
+	more than `width` rows tall, over nearly all of the cells and in a darker shade of the bar
+	around it: the outlines where one bar ends and the next of the same key begins. Letters and
+	sparkles cover only part of a bar, and their outlines are grey."""
+	n = len(lab)
+	if lab.shape[1] == 0 or n < 3:
+		return np.zeros(n, bool)
+	light = np.ascontiguousarray(lab[..., 0], np.float32)
+	kernel = np.ones((2 * width + 1, 1), np.uint8)
+	closed = cv2.morphologyEx(light, cv2.MORPH_CLOSE, kernel, borderType=cv2.BORDER_REPLICATE)
+	seam = ((closed - light) > depth).mean(axis=1) >= 0.75
+	if not seam.any():
+		return seam
+	# and darker than the bar on both sides of it
+	row_light = np.median(light, axis=1)
+	rows = np.arange(n)
+	sides = []
+	for sign in (-1, 1):
+		near = [row_light[np.clip(rows + sign * (width + 1 + i), 0, n - 1)] for i in range(width + 1)]
+		sides.append(np.median(near, axis=0))
+	seam &= row_light < np.minimum(*sides) - depth
+	ab = np.median(lab[..., 1:], axis=1)  # (rows, 2)
+	around = (ab[np.clip(rows - width - 1, 0, n - 1)] + ab[np.clip(rows + width + 1, 0, n - 1)]) / 2
+	chroma = np.linalg.norm(around, axis=1)
+	along = (ab * around).sum(axis=1) / np.maximum(chroma, 1e-6)  # the seam's colour along the bar's hue
+	same_hue = (chroma < 8) | (along >= 0.3 * chroma)
+	return seam & same_hue
+
+
+def detect(roll: Roll, kb: Keyboard, settings: Settings, info: dict | None = None) -> list[Note]:
+	info = info if info is not None else {}
+	n = len(roll)
+	if n == 0:
+		return []
+	lab = to_lab(roll.colors)  # (rows, cells, 3)
+	window = int(max(200, 12.0 / roll.step))
+	bg = _background(lab, window)
+	d = np.linalg.norm(lab - bg, axis=2)  # (rows, cells)
+	d[roll.counts < 3] = 0
+	base = _threshold(d, 1.0)
+	thr = base / max(settings.sensitivity, 0.2)
+	info['threshold'] = round(thr, 1)
+	# sensitivity moves where a bar begins; how fast it becomes certain follows the bars' contrast
+	p = np.clip((d - 0.5 * thr) / base, 0, 1).astype(np.float32)
+	p = _fill_outlines(p, CELLS, info)
+	geo = _learn_geometry(kb, roll.edges, p)
+	info['bars'] = f'white bars {1 - 2 * geo.white_trim:.0%} of a key wide, black bars {geo.black_scale:.0%} of a black key'
+	# a black key's bar beside a white key's bar shows only in part: it pays for less of its area
+	price = np.array([PRICE_BLACK if k.black else PRICE for k in kb.keys])
+	states, _ = _Explainer(geo.cover, price).solve(p)
+	# bars lose a row or two to their outlines and rounded ends: a little shorter still counts
+	min_rows = max(2, int(round(0.6 * settings.min_duration / roll.step)))
+	edge = max(2, int(round(0.03 / roll.step)))
+	seam_rows = max(2, int(round(0.012 / roll.step)))
+	notes: list[Note] = []
+	times = roll.times
+	for k, key in enumerate(kb.keys):
+		# the cells of the key's bar (a black key's: its middle). A white key's include those a
+		# black key's bar may cover too: judged over the whole width, a letter or a black key's
+		# bar over part of it does not make it look like background.
+		own = geo.cover[k] >= (0.75 if key.black else 0.5 * geo.cover[k].max())
+		if not own.any():
+			own = geo.cover[k] >= geo.cover[k].max() * 0.5
+		level = p[:, own].mean(axis=1)
+		seam = _seams(lab[:, own], seam_rows)
+		for a, b, joined in _segments(states[:, k], level, seam, min_rows):
+			# a bar starts abruptly; a glow, a light or a picture in the background fades in
+			if (
+				not joined
+				and a > 0
+				and np.median(level[a : min(b, a + 2 * edge)]) - level[max(0, a - 2 * edge) : a].min() < 0.2
+			):
+				continue
+			bgr = np.median(roll.colors[a:b][:, own].reshape(-1, 3), axis=0)
+			notes.append(Note(key.note, float(times[a]), float(times[b - 1] + roll.step), tuple(int(x) for x in bgr)))
+	notes.sort(key=lambda x: (x.start, x.pitch))
+	notes = _drop_bursts(notes, info)
+	_together(notes, 2.0 * roll.step)
 	return notes
 
 
-RESTRIKE_FRAMES = 2.5  # a key dark for at most this many frames between two notes was struck again
-REJOIN_AFTER = 0.25  # seconds; see `restrikes`
+def _together(notes: list[Note], within: float) -> None:
+	"""Notes starting within `within` of one another (a row or two of the roll, a few ms) were
+	struck together: what is left is how the bars' edges fell on the rows. They get one start,
+	in place (`notes` sorted by start)."""
+	i = 0
+	while i < len(notes):
+		j = i + 1
+		while (
+			j < len(notes) and notes[j].start - notes[j - 1].start <= within and notes[j].start - notes[i].start <= 2 * within
+		):
+			j += 1
+		if j - i > 1:
+			start = float(np.median([n.start for n in notes[i:j]]))
+			for n in notes[i:j]:
+				n.start = start
+		i = j
 
 
-def restrikes(notes: list[Note], frame_dt: float, info: dict | None = None) -> list[Note]:
-	"""Fix up keys that were struck again while lit.
-
-	Renderers show a repeated key as one or two dark frames, and the new note starts with the
-	first dark frame, not when the key lights up again: start it there.
-
-	When a key is struck again while its earlier note still sounds (overlapping notes, common in
-	recorded performances), many renderers also darken the key for a moment when the earlier note
-	ends, although the newer one is still held. That shows up as a second short gap soon after the
-	first, exactly when the chord the earlier note belonged to is released. Such a gap is joined up
-	instead of starting yet another note.
-	"""
-	gap_max = RESTRIKE_FRAMES * frame_dt
-	tol = 1.5 * frame_dt
-	by_pitch: dict[int, list[Note]] = {}
-	for n in sorted(notes, key=lambda n: n.start):
-		by_pitch.setdefault(n.pitch, []).append(n)
-	starts = sorted(notes, key=lambda n: n.start)
-	start_times = np.array([n.start for n in starts])
-
-	# Onsets first, so notes struck together line up for the chord test below.
-	struck_again: set[int] = set()
-	for ns in by_pitch.values():
-		for prev, n in zip(ns, ns[1:]):
-			if 0 <= n.start - prev.end <= gap_max:
-				n.start = prev.end
-				struck_again.add(id(n))
-	start_times = np.array([n.start for n in starts])
-	order = np.argsort(start_times)
-	starts = [starts[i] for i in order]
-	start_times = start_times[order]
-
-	def chord_released(first: Note, at: float) -> bool:
-		"""Did a note struck together with `first` (other key) end at `at`?"""
-		lo, hi = np.searchsorted(start_times, [first.start - tol, first.start + tol])
-		return any(m.pitch != first.pitch and abs(m.end - at) <= tol for m in starts[lo:hi])
-
-	out: list[Note] = []
-	rejoined = 0
-	for ns in by_pitch.values():
-		kept: list[Note] = []
-		for n in ns:
-			if len(kept) >= 2 and id(n) in struck_again:
-				a, b = kept[-2], kept[-1]
-				if (
-					id(b) in struck_again
-					and b.end - b.start <= REJOIN_AFTER
-					and b.track == n.track
-					and b.start == a.end
-					and chord_released(a, b.end)
-				):
-					b.end = n.end
-					rejoined += 1
-					continue
-			kept.append(n)
-		out.extend(kept)
-	if info is not None:
-		info['rejoined_notes'] = rejoined
-	return out
+def _drop_bursts(notes: list[Note], info: dict, window: float = 0.1, most: int = 12) -> list[Note]:
+	"""Two hands never start more than about ten notes at once. Many more bars appearing
+	together is a flash, a cut to another scene or a light sweeping over the picture."""
+	starts = np.array([n.start for n in notes])
+	if len(starts) <= most:
+		return notes
+	# how many notes start within `window` of each note
+	lo = np.searchsorted(starts, starts - window / 2)
+	hi = np.searchsorted(starts, starts + window / 2, 'right')
+	bad = (hi - lo) > most
+	if not bad.any():
+		return notes
+	# drop everything starting near a burst
+	marks = starts[bad]
+	near = np.zeros(len(starts), bool)
+	for t in marks:
+		near |= np.abs(starts - t) <= window
+	info['bursts'] = int(near.sum())
+	return [n for n, x in zip(notes, near) if not x]
 
 
-def _assign_tracks(notes: list[Note], settings: Settings) -> None:
-	"""Renumber colour groups 0..n by average pitch (lowest first), or split by pitch."""
+# ------------------------------------------------------------------ hands
+
+
+def _hue_sat(bgr: tuple[int, int, int]) -> tuple[float, float, float]:
+	px = np.uint8([[bgr]])
+	h, s, v = cv2.cvtColor(px, cv2.COLOR_BGR2HSV_FULL)[0, 0]
+	return float(h) * 360 / 256, float(s) / 255, float(v) / 255
+
+
+def assign_tracks(notes: list[Note], settings: Settings, info: dict | None = None) -> list[Note]:  # noqa: PLR0911
+	"""Give every note a track: by the colour of its bar (one colour per hand), by a split
+	point, or all on one."""
+	info = info if info is not None else {}
+	if not notes:
+		return notes
 	if settings.single_track:
-		for n in notes:
-			n.track = 0
-		return
-	groups = sorted({n.track for n in notes})
-	if settings.split_at is not None and len(groups) <= 1:
-		for n in notes:
-			n.track = 0 if n.pitch < settings.split_at else 1
-		return
-	# Drop tiny groups (stray glow colours) into the nearest big one by count.
-	counts = {g: sum(n.track == g for n in notes) for g in groups}
-	big = [g for g in groups if counts[g] >= max(3, 0.02 * len(notes))] or groups
-	mean_pitch = {g: np.mean([n.pitch for n in notes if n.track == g]) for g in big}
-	order = {g: i for i, g in enumerate(sorted(big, key=lambda g: mean_pitch[g]))}
-	for n in notes:
-		if n.track not in order:
-			n.track = min(big, key=lambda g: abs(mean_pitch[g] - n.pitch))
-		n.track = order[n.track]
+		for x in notes:
+			x.track = 0
+		return notes
+	if settings.split_at is not None:
+		for x in notes:
+			x.track = 0 if x.pitch < settings.split_at else 1
+		return notes
+	hsv = np.array([_hue_sat(x.color) for x in notes])
+	sat = hsv[:, 1]
+	colored = sat > 0.25
+	if colored.mean() < 0.5:  # white or grey bars: one colour for everything
+		for x in notes:
+			x.track = 0
+		info['tracks'] = 'one colour'
+		return notes
+	hue = hsv[:, 0]
+	# peaks of the circular hue histogram
+	hist, _ = np.histogram(hue[colored], bins=72, range=(0, 360))
+	hist = hist.astype(float)
+	sm = np.convolve(np.concatenate((hist[-3:], hist, hist[:3])), np.ones(5) / 5, 'same')[3:-3]
+	peaks = []
+	tol = settings.hue_tolerance
+	for i in np.argsort(-sm):
+		if sm[i] < 0.03 * colored.sum():
+			break
+		c = i * 5 + 2.5
+		if all(min(abs(c - p), 360 - abs(c - p)) >= tol for p in peaks):
+			peaks.append(c)
+	if len(peaks) <= 1:
+		for x in notes:
+			x.track = 0
+		return notes
+	# rainbow bars (colour follows pitch): one track
+	pitches = np.array([x.pitch for x in notes])
+	order = np.argsort(pitches[colored])
+	hs = hue[colored][order]
+	jumps = np.abs(np.diff(hs))
+	jumps = np.minimum(jumps, 360 - jumps)
+	if len(peaks) >= 4 and np.median(jumps) < 3:
+		for x in notes:
+			x.track = 0
+		info['tracks'] = 'colour follows pitch'
+		return notes
+	peaks_arr = np.array(peaks)
+	d = np.abs(hue[:, None] - peaks_arr[None, :])
+	d = np.minimum(d, 360 - d)
+	lab = d.argmin(axis=1)
+	# uncoloured notes: nearest track by pitch
+	for i in np.flatnonzero(~colored):
+		near = np.argsort(np.abs(pitches - pitches[i]))
+		lab[i] = next((lab[j] for j in near if colored[j]), 0)
+	# order tracks from low to high
+	means = [pitches[lab == t].mean() if np.any(lab == t) else 1e9 for t in range(len(peaks))]
+	rank = {t: r for r, t in enumerate(np.argsort(means))}
+	for x, t in zip(notes, lab):
+		x.track = rank[int(t)]
+	return notes

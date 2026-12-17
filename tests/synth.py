@@ -27,6 +27,7 @@ class Scene:
 	background: tuple[int, int, int] = (25, 22, 20)
 	hand_colors: tuple = ((90, 200, 80), (230, 150, 40))  # BGR per track
 	black_shade: float = 0.7  # black keys light in a darker shade
+	black_bar_shade: float = 0.85  # and their falling bars are a shade darker too
 	glow: bool = False  # lit keys bleed colour onto neighbouring black keys
 	particles: bool = False
 	watermark: bool = False
@@ -97,14 +98,20 @@ def render(scene: Scene, path: str) -> None:
 		# Falling notes above the keyboard.
 		speed = h * scene.speed
 		for p, s, e, tr in scene.notes if scene.falling else []:
-			x0, x1, _ = keys[p]
+			x0, x1, black = keys[p]
 			y1 = top - (s - t) * speed
 			y0 = top - (e - t) * speed
 			if y1 > 0 and y0 < top:
-				a, b = (int(x0) + 2, int(round(y0))), (int(x1) - 2, int(round(y1)) - 1)
-				cv2.rectangle(img, a, b, scene.hand_colors[tr], -1)
+				# white keys' bars a little narrower than the key, black keys' as wide as theirs
+				inset = 0 if black else 2
+				a, b = (int(x0) + inset, int(round(y0))), (int(x1) - inset, int(round(y1)) - 1)
+				# as in Synthesia, black keys' bars are a shade darker than the hand's colour
+				color = (
+					tuple(int(c * scene.black_bar_shade) for c in scene.hand_colors[tr]) if black else scene.hand_colors[tr]
+				)
+				cv2.rectangle(img, a, b, color, -1)
 				if scene.bar_outline:
-					cv2.rectangle(img, a, b, tuple(c // 3 for c in scene.hand_colors[tr]), 1)
+					cv2.rectangle(img, a, b, tuple(c // 3 for c in color), 1)
 				if scene.labels and b[1] - a[1] > 16:
 					dark = tuple(c // 2 for c in scene.hand_colors[tr])
 					cv2.putText(img, 'F', (int(x0) + 3, b[1] - 3), cv2.FONT_HERSHEY_PLAIN, 0.8, dark, 1)
