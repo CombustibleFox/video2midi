@@ -24,6 +24,7 @@ from video2midi.notes import (
 	_halo,
 	_key_lights,
 	_Lit,
+	_lit_short,
 	_named_short,
 	_rejoin_lit,
 	_seams,
@@ -335,3 +336,29 @@ def test_bars_a_lit_key_runs_across_are_one_note() -> None:
 	pieces = [list(bars)]
 	_rejoin_lit(pieces, _lights(np.ones(400)), 125, info := {})
 	assert len(pieces[0]) == 32 and info['released'] == 0.0
+
+
+def test_a_lit_key_finds_a_short_note_its_bars_hide() -> None:
+	# a very short bar mostly hidden under its name: too dim to count as a bar, but its key
+	# lights up for three frames, away from the key's other bars
+	n = 300
+	level = np.zeros(n)
+	level[150:172] = 0.5
+	states = np.zeros((n, 2), bool)
+	states[:100, 0] = True  # the key's last bar ends well before
+	lit = np.full(n // 8, 0.0)
+	lit[: 100 // 8] = 1
+	lit[150 // 8 : 172 // 8 + 1] = 1
+	cover, own = np.ones((2, 4)), np.arange(4)
+	found = _lit_short(0, states, level, _lights(lit), cover, own, 4)
+	assert found[152:170].all() and found.sum() <= 24 and states[152:170, 0].all()
+	# not where another key's bar is on over its cells (its light is that bar's glow)
+	states = np.zeros((n, 2), bool)
+	states[:100, 0] = True
+	states[140:180, 1] = True
+	assert not _lit_short(0, states, level, _lights(lit), cover, own, 4).any()
+	# nor in a gap between two of its own bars, where its name hides part of one
+	states = np.zeros((n, 2), bool)
+	states[100:148, 0] = states[174:260, 0] = True
+	lit[100 // 8 : 260 // 8] = 1
+	assert not _lit_short(0, states, level, _lights(lit), cover, own, 4).any()

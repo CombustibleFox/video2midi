@@ -462,6 +462,9 @@ def detect(roll: Roll, kb: Keyboard, settings: Settings, info: dict | None = Non
 		letters = _uneven(lab[:, own, 0], level)
 		seam = _seams(lab[:, own], seam_rows, letters, level, cells=p[:, own])
 		named = _named_short(k, states, level, letters, geo.cover, own, min_rows, 2 * letter_rows) if letter_rows else None
+		if lights is not None:
+			lit = _lit_short(k, states, level, lights, geo.cover, own, min_rows)
+			named = lit if named is None else named | lit
 		pieces = _segments(states[:, k], level, seam, min_rows, letters, p[:, own], seam_rows, letter_rows, named)
 		if lights is not None:
 			starts = {a for a, _, _ in pieces}
@@ -711,6 +714,50 @@ def _rejoin_lit(
 				merged.append(list(pieces[k][i]))
 		pieces[k][:] = [(a, b, joined) for a, b, joined in merged]
 	info['rejoined'] = sum(len(v) for v in joins.values())
+
+
+def _lit_short(
+	k: int, states: np.ndarray, level: np.ndarray, lights: _Lit, cover: np.ndarray, own: np.ndarray, shortest: int
+) -> np.ndarray:
+	"""Turn key k on (in `states`) where its light shows a note its bars do not: lit for two
+	frames or more with no bar of the key near, over a dim bar (a very short one, mostly hidden
+	under its name or its outline) that no other key's bar explains, and that stands apart from
+	the key's own bars (not the part of one under its name). Returns the rows turned on."""
+	n = len(level)
+	found = np.zeros(n, bool)
+	if not lights.usable[k]:
+		return found
+	reach = int(np.ceil(lights.frame))
+	on = states[:, k]
+	# rows within a frame of one of the key's bars
+	counts = np.concatenate(([0], np.cumsum(on)))
+	at = np.clip(np.round(lights.rows).astype(int), 0, n - 1)
+	near = counts[np.clip(at + reach + 1, 0, n)] - counts[np.clip(at - reach, 0, n)] > 0
+	alone = (lights.bright[:, k] & ~near).astype(np.int8)
+	others = [j for j in np.flatnonzero(cover[:, own].sum(axis=1) > 0) if j != k]
+	clear = ~on
+	if others:
+		clear &= ~states[:, others].any(axis=1)
+	ends = np.flatnonzero(np.diff(np.concatenate(([0], alone, [0]))))
+	bright = lights.bright[:, k]
+	for a, b in zip(ends[::2], ends[1::2]):
+		# a light of its own, not one running on from (or into) a bar of the key
+		if b - a < 2 or (a > 0 and bright[a - 1]) or (b < len(bright) and bright[b]):
+			continue
+		lo, hi = max(0, at[a] - reach), min(n, at[b - 1] + reach + 1)
+		bar = clear[lo:hi] & (level[lo:hi] >= NAMED_LEVEL)
+		if not bar.any():
+			continue
+		x, y = lo + int(np.argmax(bar)), hi - int(np.argmax(bar[::-1]))
+		if (
+			y - x >= max(shortest, reach)
+			and clear[x:y].all()
+			and np.median(level[x:y]) >= NAMED_LEVEL
+			and not on[max(0, x - 2) : y + 2].any()
+		):
+			states[x:y, k] = True
+			found[x:y] = True
+	return found
 
 
 def _named_short(
