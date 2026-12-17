@@ -148,9 +148,11 @@ hands on a real piano and blur quick repeats together.
    the bar beside it and darker or more saturated. A black key whose lane is lit only by
    the white bar beside it and that bar's glow is not taken for a note either.
 6. **Notes.** Each key's bar becomes a note, from the moment it reaches the keys to the
-   moment its top passes. Note names printed on bars do not break them. Quick repeats of
-   one key (1/32, 1/64) are split at the outline, dark seam or glow-filled gap between
-   their bars. Things
+   moment its top passes. Note names printed on bars do not break them, even names as wide
+   as a black key's bar with a dark outline that crosses it like the border between two
+   bars: letters make the bar uneven across, a border or a gap does not, and a name is
+   never taller than about a key's width. Quick repeats of one key (1/32, 1/64) are split
+   at the outline, dark seam or glow-filled gap between their bars. Things
    that fade in rather than arrive with a sharp edge, and bursts where dozens of keys
    start at once (a scene change or flash), are dropped. Chord notes that start within a
    couple of pixels of each other start together.
@@ -172,7 +174,10 @@ hands on a real piano and blur quick repeats together.
    the bass and chords come in: the file is in 4/4, with an odd bar (2/4, 3/4 or 5/4)
    where the downbeat moves, and a pickup gets the rest of its bar before it. Note times
    never depend on the tempo unless a grid is chosen: it only decides where beats and
-   bars fall, so the file lines up with the music in notation software and DAWs. The
+   bars fall, so the file lines up with the music in notation software and DAWs. When
+   snapping, note ends allow for the bars being drawn a little shorter than their notes
+   (if the ends all fall the same fraction of a step early, as in music written on a
+   grid), so a video made from a MIDI file gives back its notes and lengths exactly. The
    file starts on the bar line of the first note (the intro is dropped).
 
 ## Pitch

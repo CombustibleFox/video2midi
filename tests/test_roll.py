@@ -14,7 +14,19 @@ from synth import Scene, random_notes, render
 from test_video2midi import assert_matches, in_video, run
 
 from video2midi.convert import NoBarsError, Options
-from video2midi.notes import Note, Settings, _by_shade, _drop_bursts, _fill_outlines, _halo, _segments, assign_tracks, to_lab
+from video2midi.notes import (
+	Note,
+	Settings,
+	_by_shade,
+	_drop_bursts,
+	_fill_outlines,
+	_halo,
+	_seams,
+	_segments,
+	_uneven,
+	assign_tracks,
+	to_lab,
+)
 from video2midi.scene import analyse
 from video2midi.video import Video
 
@@ -81,6 +93,34 @@ def test_note_names_on_the_bars_do_not_split_them(tmp_path) -> None:
 	scene.notes = random_notes(scene, 40, seed=5)
 	result = run(scene, tmp_path, Options(trim=False))
 	assert_matches(in_video(result), scene.notes, scene.fps)
+
+
+NAMED = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data', 'named_bars.npz')
+
+
+def _bars_of(data, name: str) -> list[tuple[int, int]]:
+	"""Bars found in one key's rows of a roll (as detect cuts them)."""
+	lab = data[name + '_lab'].astype(np.float32)
+	cells = data[name + '_p'].astype(np.float32)
+	level = cells.mean(axis=1)
+	width = max(2, round(0.025 / float(data['step'])))
+	longest = int(float(data['white_width']) / (float(data['speed']) * float(data['step'])))
+	letters = _uneven(lab[..., 0], level)
+	seam = _seams(lab, width, letters, level)
+	pieces = _segments(data[name + '_on'], level, seam, 4, letters, cells, width, longest)
+	return [(int(a), int(b)) for a, b, _ in pieces]
+
+
+def test_note_names_across_the_bars_do_not_cut_them() -> None:
+	# Rows of a 1080p Synthesia video whose bars carry their note's name, light letters with a
+	# dark outline as wide as a black key's bar: the outline crosses the whole bar like the
+	# border between two bars, and on the darker bars the name dims the whole bar.
+	data = np.load(NAMED)
+	for name in ('fs5', 'fs4', 'cs3'):
+		assert len(_bars_of(data, name)) == 1, name
+	# E5 struck again: the gap between its bars is background, though the named bar of the
+	# black key beside it reaches into half of its cells
+	assert len(_bars_of(data, 'e5')) == 2
 
 
 def test_video_without_falling_bars_is_refused(tmp_path) -> None:

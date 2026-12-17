@@ -11,7 +11,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from video2midi.midi import read_midi, write_midi
 from video2midi.notes import Note
-from video2midi.tempo import GRIDS, estimate_tempo, timing
+from video2midi.tempo import GRIDS, TempoMap, _ends_early, estimate_tempo, timing
 
 FRAME = 1 / 30
 
@@ -67,6 +67,26 @@ def test_grid_snaps_to_beats(tmp_path) -> None:
 	steps = [tm.beat_at(n.start) / GRIDS['1/16'] for n in notes]
 	assert all(abs(s - round(s)) < 1e-6 for s in steps)
 	assert min(n.start for n in notes) == 0.0  # the file starts on the first note's grid point
+
+
+def test_snapped_ends_allow_for_bars_drawn_short() -> None:
+	# eighth notes written on the grid, drawn 40 ms short as falling-notes videos do: at 100 BPM
+	# a 1/32 step is 75 ms, so a plain rounding would cut many of them a step short
+	beat = 60 / 100
+	rng = np.random.default_rng(2)
+	raw = []
+	for i in range(120):
+		start = 1.0 + i * beat / 2
+		length = beat / 2 * int(rng.integers(1, 4))
+		raw.append(Note(48 + i % 24, start + rng.normal(0, 0.006), start + length - 0.040 + rng.normal(0, 0.008), track=0))
+	notes, tm, _ = timing(raw, bpm=100, grid='1/32')
+	got = sorted((n.pitch, round(tm.beat_at(n.start) * 8), round(tm.beat_at(n.end) * 8)) for n in notes)
+	first = raw[0].start
+	want = sorted((n.pitch, round((n.start - first) / beat * 8), round((n.end + 0.040 - first) / beat * 8)) for n in raw)
+	assert got == want
+	# notes played freely end anywhere: their ends are only rounded
+	free = [Note(60, 1.0 + i * 0.31, 1.0 + i * 0.31 + float(rng.uniform(0.1, 0.3)), track=0) for i in range(60)]
+	assert _ends_early(free, TempoMap.constant(100.0), GRIDS['1/32']) == 0.0
 
 
 def test_fixed_tempo_and_keeping_the_intro() -> None:

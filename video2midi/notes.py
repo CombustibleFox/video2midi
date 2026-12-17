@@ -165,6 +165,7 @@ def _halo(lab: np.ndarray, d: np.ndarray, reach: int, ratio: float = 0.8, apart:
 PRICE = 0.3  # share of a bar's area that must be explained for its key to be on
 PRICE_BLACK = PRICE
 GLOW_SHARE = 0.5  # a note whose bar is mostly another bar's glow is dropped
+BACKGROUND = 0.15  # bar probability below which a row of a key is background
 SAME_BAR = 5.0  # colour difference (CIE Lab) below which two cells show the same bar
 
 
@@ -269,12 +270,27 @@ def _learn_geometry(kb: Keyboard, edges: np.ndarray, p: np.ndarray) -> _Geometry
 	return _Geometry(wt, bs, cover)
 
 
-def _segments(on: np.ndarray, level: np.ndarray, seam: np.ndarray, min_rows: int) -> list[tuple[int, int, bool]]:
+def _segments(
+	on: np.ndarray,
+	level: np.ndarray,
+	seam: np.ndarray,
+	min_rows: int,
+	letters: np.ndarray | None = None,
+	cells: np.ndarray | None = None,
+	near: int = 0,
+	longest: int = 0,
+) -> list[tuple[int, int, bool]]:
 	"""Bars of one key: (first row, end row, whether it starts at a seam).
 
 	Runs of `on` are joined when the key's own cells never look like background between them
 	(`level`: their mean bar probability per row): a letter, an outline or a sparkle printed on a
-	bar does not cut it in two, while the gap between two bars of a key is background. Then they
+	bar does not cut it in two, while the gap between two bars of a key is background. A note
+	name printed across a dark bar can dim the whole of it, but its rows are uneven (`letters`,
+	see _uneven: in the gap or within `near` rows of it, as the even outline along a name's edge
+	is not), none of the key's cells (`cells`: their bar probability, (rows, cells)) is
+	background all along it, and it is no taller than letters are (`longest` rows, about a key's
+	width), so it does not cut the bar either; in a gap some cells stay background all along,
+	however the bars beside it reach in, and a long gap is a gap whatever glows in it. Then they
 	are cut at seams (`seam`): the darker outlines between two bars of a key struck again at
 	once. Pieces shorter than `min_rows` are dropped.
 
@@ -284,7 +300,10 @@ def _segments(on: np.ndarray, level: np.ndarray, seam: np.ndarray, min_rows: int
 	edges = np.flatnonzero(np.diff(np.concatenate(([0], on, [0]))))
 	merged: list[list[int]] = []
 	for a, b in zip(edges[::2], edges[1::2]):
-		if merged and level[merged[-1][1] : a].min() >= 0.5:
+		gap = slice(merged[-1][1], a) if merged else None
+		if merged and (
+			level[gap].min() >= 0.5 or (a - merged[-1][1] <= longest and _lettered(gap, level, letters, cells, near))
+		):
 			merged[-1][1] = b
 		else:
 			merged.append([a, b])
@@ -305,11 +324,37 @@ def _segments(on: np.ndarray, level: np.ndarray, seam: np.ndarray, min_rows: int
 	return out
 
 
-def _seams(lab: np.ndarray, width: int, depth: float = 10.0) -> np.ndarray:
+def _lettered(gap: slice, level: np.ndarray, letters: np.ndarray | None, cells: np.ndarray | None, near: int) -> bool:
+	"""Whether a gap between two runs of a key is a note name printed on one bar (see _segments)."""
+	if letters is None or cells is None or not letters[max(0, gap.start - near) : gap.stop + near].any():
+		return False
+	return level[gap].min() >= BACKGROUND and cells[gap].max(axis=0).min() >= BACKGROUND
+
+
+def _uneven(light: np.ndarray, level: np.ndarray) -> np.ndarray:
+	"""Rows (of `light`: a key's own cells' lightness, (rows, cells)) much more uneven across
+	the bar than the key's bars usually are (`level`: bar probability per row): letters. Only
+	the inner cells count: a bar's rounded ends and the light of the bars beside it darken or
+	brighten its sides, letters its middle."""
+	if light.shape[1] >= 4:
+		light = light[:, 1:-1]
+	uneven = np.abs(light - np.median(light, axis=1, keepdims=True)).mean(axis=1)
+	bar = level >= 0.9
+	usual = float(np.median(uneven[bar])) if bar.any() else 0.0
+	return uneven > max(3.0, 2.0 * usual)
+
+
+def _seams(
+	lab: np.ndarray, width: int, letters: np.ndarray | None = None, level: np.ndarray | None = None, depth: float = 10.0
+) -> np.ndarray:
 	"""Rows (of `lab`: a key's own cells, (rows, cells, 3)) crossed by a narrow dark line, no
 	more than `width` rows tall, over nearly all of the cells and in a darker shade of the bar
 	around it: the outlines where one bar ends and the next of the same key begins. Letters and
-	sparkles cover only part of a bar, and their outlines are grey."""
+	sparkles cover only part of a bar, and their outlines are grey.
+
+	A note name printed across a narrow bar has a dark outline that crosses the whole bar too,
+	but one side of it is the letters (`letters`, see _uneven), where a bar is even and solid
+	(`level`: the key's bar probability per row)."""
 	n = len(lab)
 	if lab.shape[1] == 0 or n < 3:
 		return np.zeros(n, bool)
@@ -332,7 +377,13 @@ def _seams(lab: np.ndarray, width: int, depth: float = 10.0) -> np.ndarray:
 	chroma = np.linalg.norm(around, axis=1)
 	along = (ab * around).sum(axis=1) / np.maximum(chroma, 1e-6)  # the seam's colour along the bar's hue
 	same_hue = (chroma < 8) | (along >= 0.3 * chroma)
-	return seam & same_hue
+	seam &= same_hue
+	if letters is None or level is None or not seam.any():
+		return seam
+	for sign in (-1, 1):
+		side = np.clip(rows[:, None] + sign * (width + 1 + np.arange(width + 1)), 0, n - 1)
+		seam &= (letters[side].mean(axis=1) < 0.5) & (np.median(level[side], axis=1) >= 0.7)
+	return seam
 
 
 def detect(roll: Roll, kb: Keyboard, settings: Settings, info: dict | None = None) -> list[Note]:
@@ -365,6 +416,9 @@ def detect(roll: Roll, kb: Keyboard, settings: Settings, info: dict | None = Non
 	# the gap between two bars of one key can be a few frames wide, filled with glow; in outlined
 	# bars the dark insides are not gaps, only the outlines between bars are
 	seam_rows = max(2, int(round((0.012 if info.get('outlined') else 0.025) / roll.step)))
+	# a note name printed on a bar is about as tall as a key is wide (0 if the speed is unknown)
+	speed = float(info.get('speed') or 0.0)
+	letter_rows = int(kb.white_width / (speed * roll.step)) if speed > 0 else 0
 	notes: list[Note] = []
 	times = roll.times
 	owns = [_own_cells(geo.cover[k], key.black) for k, key in enumerate(kb.keys)]
@@ -372,8 +426,9 @@ def detect(roll: Roll, kb: Keyboard, settings: Settings, info: dict | None = Non
 	for k, key in enumerate(kb.keys):
 		own = owns[k]
 		level = p[:, own].mean(axis=1)
-		seam = _seams(lab[:, own], seam_rows)
-		for a, b, joined in _segments(states[:, k], level, seam, min_rows):
+		letters = _uneven(lab[:, own, 0], level)
+		seam = _seams(lab[:, own], seam_rows, letters, level)
+		for a, b, joined in _segments(states[:, k], level, seam, min_rows, letters, p[:, own], seam_rows, letter_rows):
 			# a bar starts abruptly; a glow, a light or a picture in the background fades in
 			if (
 				not joined

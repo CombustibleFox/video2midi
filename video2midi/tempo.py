@@ -507,13 +507,31 @@ def _fix_overlaps(notes: list[Note]) -> list[Note]:
 	return out
 
 
+def _ends_early(notes: list[Note], tm: TempoMap, step: float) -> float:
+	"""How far before grid points the notes end, in grid steps (0 when they do not end on a grid).
+
+	Falling-notes videos draw every bar a little shorter than its note, so that two notes of
+	a key struck one after the other show apart: when the music was written on a grid, its
+	notes' ends all fall the same fraction of a step early. Played music ends anywhere."""
+	if len(notes) < 20:
+		return 0.0
+	r = np.array([tm.beat_at(n.end) / step for n in notes])
+	z = np.exp(2j * np.pi * (r - np.round(r))).mean()
+	if abs(z) < 0.5:
+		return 0.0
+	early = -float(np.angle(z)) / (2 * np.pi)  # in (-0.5, 0.5]
+	return early + 1 if early < -0.25 else early  # bars are drawn shorter, hardly ever longer
+
+
 def quantize(notes: list[Note], tm: TempoMap, grid: str) -> list[Note]:
-	"""Snap note starts and ends to the grid (in beats, so it follows tempo changes)."""
+	"""Snap note starts and ends to the grid (in beats, so it follows tempo changes). Ends are
+	snapped allowing for how much shorter the video draws its bars (see _ends_early)."""
 	step = GRIDS[grid]
+	early = _ends_early(notes, tm, step)
 	out = []
 	for n in notes:
 		a = round(tm.beat_at(n.start) / step)
-		b = max(round(tm.beat_at(n.end) / step), a + 1)
+		b = max(round(tm.beat_at(n.end) / step + early), a + 1)
 		out.append(replace(n, start=tm.time_at(a * step), end=tm.time_at(b * step)))
 	return _fix_overlaps(out)
 
