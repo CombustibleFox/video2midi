@@ -121,16 +121,18 @@ export interface LiveState {
 /** pitch, start, end, colour as seen in the video, still held */
 export type LiveNote = [number, number, number, string, boolean];
 
-/** A spot the video could not settle: notes that may be one chord, as the video shows them ("apart") or struck together. */
-export interface Spot {
-  id: number;
-  kind: "chord";
-  time: number; // file time of the first of them
-  video_time: number;
-  pitches: number[];
-  apart: number[]; // their starts as the video shows them
-  together: number; // the start they share if they are one chord
-  choice: "apart" | "together";
+/** How to draw the result over frames of the video (GET api/jobs/{id}/view/N.jpg). Rows and x are pixels of the video.
+ * A note sounding from s to e (video time) shows in the frame at video time t from row hit - (s - t) * speed up to hit - (e - t) * speed. */
+export interface ViewInfo {
+  fps: number;
+  frames: number; // in the video (0 if unknown)
+  width: number;
+  rows: [number, number]; // the rows the frames are cut to: the falling bars and the keyboard
+  hit: number; // the row where the bars meet the keys
+  speed: number; // pixels per second the bars fall
+  white_rows: [number, number];
+  black_rows: [number, number];
+  keys: { pitch: number; black: boolean; x0: number; x1: number }[];
 }
 
 export interface Result {
@@ -142,7 +144,7 @@ export interface Result {
   notes: NoteOut[];
   keyboard: { low: number; high: number; low_name: string; high_name: string };
   tempo: { bpm: number; offset: number; map: TempoPoint[]; bars?: BarStart[] };
-  spots: Spot[];
+  view: ViewInfo;
   info: Record<string, number | string>;
   log: string[];
 }
@@ -191,7 +193,6 @@ export const cancelJob = (id: string) => call<JobState>("POST", `api/jobs/${id}/
 export const getLive = (id: string, version: number | null) => call<LiveState>("GET", `api/jobs/${id}/live?v=${version ?? ""}`);
 export const liveFrameUrl = (id: string, frame: number) => `api/jobs/${id}/live.jpg?f=${frame}`;
 export const getResult = (id: string) => call<Result>("GET", `api/jobs/${id}/result`);
-export const setSpot = (id: string, spot: number, choice: Spot["choice"]) => call<Result>("POST", `api/jobs/${id}/spots`, { id: spot, choice });
 /** Install or update yt-dlp for the Python video2midi runs on. Takes effect without a restart. */
 export const updateYtdlp = () => call<{ version: string; python: string }>("POST", "api/ytdlp/update", {});
 export const ping = () => fetch("api/ping").catch(() => undefined);
@@ -204,8 +205,8 @@ export const imageUrl = (id: string, version: number) => `api/jobs/${id}/image.p
 export const midiUrl = (id: string, track: number | "all" = "all") => `api/jobs/${id}/midi?track=${track}`;
 export const clipUrl = (id: string, start: number, duration: number) => `api/jobs/${id}/clip?start=${start}&duration=${duration}`;
 export const frameUrl = (id: string, t: number) => `api/jobs/${id}/frame?t=${t}`;
-/** The video frames around a spot, cut to its keys; `t` (its video time) only tells pictures of different results apart. */
-export const spotPictureUrl = (id: string, spot: number, t: number) => `api/jobs/${id}/spots/${spot}.png?t=${t}`;
+/** Frame N of the video, cut to the view's rows; `tag` tells cuts of different results apart. */
+export const viewFrameUrl = (id: string, n: number, tag: string) => `api/jobs/${id}/view/${n}.jpg?c=${tag}`;
 
 /** Download a file from the server and hand it to the browser as a save-as. */
 export async function downloadFile(url: string, filename: string): Promise<void> {

@@ -11,6 +11,8 @@ import urllib.error
 import urllib.request
 from datetime import date
 
+import cv2
+import numpy as np
 import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -134,6 +136,46 @@ def test_upload_check_convert_download(server, tmp_path) -> None:
 
 	assert call(server, 'DELETE', f'/api/jobs/{jid}')[0] == 200
 	assert call(server, 'GET', f'/api/jobs/{jid}')[0] == 404
+
+
+def test_comparison_view_lines_up_with_the_video(server, tmp_path) -> None:
+	"""The page draws the notes over frames of the video from `view`: a note's outline must
+	cover its bar in the frame."""
+	scene = Scene(duration=4.0)
+	scene.notes = [(60, 1.0, 1.6, 0), (67, 2.0, 3.5, 1)]
+	video = tmp_path / 'roll.mp4'
+	render(scene, str(video))
+	_, job = call(server, 'POST', '/api/jobs', video.read_bytes(), {'X-Filename': 'roll.mp4'})
+	jid = job['id']
+	assert wait(server, jid, {'ready'})['status'] == 'ready'
+	assert call(server, 'GET', f'/api/jobs/{jid}/view/3.jpg')[0] == 409  # nothing converted yet
+	call(server, 'POST', f'/api/jobs/{jid}/convert', {'trim': False})
+	assert wait(server, jid, {'done'})['status'] == 'done'
+	_, res = call(server, 'GET', f'/api/jobs/{jid}/result')
+	view = res['view']
+	y0, y1 = view['rows']
+	assert y0 < view['hit'] < y1 and view['speed'] > 0 and len(view['keys']) == 88
+	assert 'hit' not in res['info']
+
+	note = next(n for n in res['notes'] if n['pitch'] == 67)
+	t = note['start'] + res['video_offset'] + 0.3  # video time: the bar is 0.3 s into the keys
+	n = round(t * view['fps'])
+	status, jpeg = call(server, 'GET', f'/api/jobs/{jid}/view/{n}.jpg')
+	assert status == 200 and jpeg[:2] == b'\xff\xd8'
+	frame = cv2.imdecode(np.frombuffer(jpeg, np.uint8), cv2.IMREAD_GRAYSCALE)
+	assert frame.shape == (y1 - y0, view['width'])
+	key = next(k for k in view['keys'] if k['pitch'] == 67)
+	x = round((key['x0'] + key['x1']) / 2)
+	tf = n / view['fps'] - res['video_offset']
+	top = view['hit'] - (note['end'] - tf) * view['speed']  # where the outline's top is drawn
+	column = frame[:, x].astype(float)
+	inside = column[round(top) - y0 + 4 : view['hit'] - y0 - 4]
+	above = column[max(0, round(top) - y0 - 40) : round(top) - y0 - 4]
+	assert inside.mean() - above.mean() > 40
+	# stepping back and forth gives the same frame again
+	assert call(server, 'GET', f'/api/jobs/{jid}/view/{n + 1}.jpg')[0] == 200
+	assert call(server, 'GET', f'/api/jobs/{jid}/view/{n}.jpg')[1] == jpeg
+	assert call(server, 'GET', f'/api/jobs/{jid}/view/99999.jpg')[0] == 404
 
 
 def test_marking_the_keyboard(server, tmp_path) -> None:

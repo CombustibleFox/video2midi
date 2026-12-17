@@ -39,6 +39,7 @@ from .keyboard import KeyboardNotFoundError, parse_note
 from .media import (
 	MAX_CLIP,
 	DownloadError,
+	FrameReader,
 	cut_clip,
 	download,
 	ensure_readable,
@@ -51,7 +52,6 @@ from .media import (
 from .midi import write_midi
 from .notes import Settings
 from .preview import LivePreview
-from .spots import choose, picture
 from .tempo import GRIDS
 from .video import Video
 
@@ -64,6 +64,7 @@ UI_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'ui')
 DEFAULT_PORT = 8732
 WORKING = ('queued', 'downloading', 'finding', 'reading', 'detecting')
 MAX_UPLOAD = 16 * 1024**3
+VIEW_WIDTH = 1280  # pixels: frames for the comparison view are shrunk to this width at most
 IDLE_EXIT = 180.0  # seconds without the page checking in, with nothing running
 CONTENT_TYPES = {
 	'.html': 'text/html; charset=utf-8',
@@ -112,6 +113,7 @@ class Job:
 	rows: tuple[int, int] | None = None  # band the user marked
 	result: Result | None = None
 	live: LivePreview | None = None  # the last conversion's preview: what it had read so far
+	frames: FrameReader | None = None  # frames for the comparison view, kept open between requests
 	names: list[str] = field(default_factory=list)
 	log: list[str] = field(default_factory=list)
 	cancel: threading.Event = field(default_factory=threading.Event)
@@ -173,6 +175,8 @@ class Jobs:
 		job = self.items.pop(jid, None)
 		if job is not None:
 			job.cancel.set()
+			if job.frames is not None:
+				job.frames.close()
 			shutil.rmtree(job.dir, ignore_errors=True)  # local videos opened by path live elsewhere
 
 	def busy(self) -> bool:
@@ -217,6 +221,7 @@ def search_keyboard(job: Job) -> None:
 				'height': video.height,
 				'fps': round(video.fps, 3),
 				'duration': round(video.duration, 3),
+				'frames': video.frame_count,
 			}
 			kb, image, error = None, None, ''
 			try:
@@ -365,6 +370,39 @@ def keyboard_json(job: Job) -> dict:
 	return out
 
 
+def _view_rows(job: Job) -> tuple[int, int]:
+	"""Rows of the video the comparison view shows: the falling bars and the keyboard."""
+	result = job.result
+	assert result is not None
+	kb = result.keyboard
+	height = int(job.info.get('height') or kb.bottom + 1)
+	band = result.info.get('band') or (0, kb.top)
+	return max(0, int(band[0]) - 4), min(height, kb.bottom + 2)
+
+
+def view_json(job: Job) -> dict:
+	"""What the page needs to draw the notes of the result over frames of the video: the
+	keys' places, the row the bars meet the keys at and how fast they fall. A note sounding
+	from s to e (video time) shows in the frame at video time t from row hit - (s - t) * speed
+	up to row hit - (e - t) * speed."""
+	result = job.result
+	assert result is not None
+	kb = result.keyboard
+	info = result.info
+	y0, y1 = _view_rows(job)
+	return {
+		'fps': float(info.get('fps') or job.info.get('fps') or 30.0),
+		'frames': int(job.info.get('frames') or 0),
+		'width': int(job.info.get('width') or kb.right),
+		'rows': [y0, y1],
+		'hit': int(info.get('hit', kb.top)),
+		'speed': float(info.get('speed', 0.0)),
+		'white_rows': list(kb.white_rows),
+		'black_rows': list(kb.black_rows),
+		'keys': [{'pitch': k.note, 'black': k.black, 'x0': k.x0, 'x1': k.x1} for k in kb.keys],
+	}
+
+
 def result_json(job: Job) -> dict:
 	result = job.result
 	assert result is not None
@@ -405,8 +443,8 @@ def result_json(job: Job) -> dict:
 			'map': tm.to_list(),
 			'bars': tm.bars_list(),
 		},
-		'spots': [sp.to_json(i, off) for i, sp in enumerate(result.spots)],
-		'info': result.info,
+		'view': view_json(job),
+		'info': {k: v for k, v in result.info.items() if k not in ('hit', 'fps')},
 		'log': [line.replace(job.dir + os.sep, '') for line in job.log],
 	}
 
@@ -468,8 +506,7 @@ ROUTES: list[tuple[str, re.Pattern, str]] = [
 		('GET', r'/api/jobs/(\w{32})/live\.jpg', 'live_frame'),
 		('GET', r'/api/jobs/(\w{32})/result', 'result'),
 		('GET', r'/api/jobs/(\w{32})/midi', 'midi'),
-		('POST', r'/api/jobs/(\w{32})/spots', 'spot'),
-		('GET', r'/api/jobs/(\w{32})/spots/(\d+)\.png', 'spot_picture'),
+		('GET', r'/api/jobs/(\w{32})/view/(\d+)\.jpg', 'view_frame'),
 		('GET', r'/api/jobs/(\w{32})/frame', 'frame'),
 		('GET', r'/api/jobs/(\w{32})/clip', 'clip'),
 	]
@@ -530,11 +567,13 @@ class Handler(BaseHTTPRequestHandler):
 		if origin and urlsplit(origin).netloc not in allowed:
 			raise ApiError(403, 'Forbidden.')
 
-	def _send(self, body: bytes, content_type: str, status: int = 200, headers: dict | None = None) -> None:
+	def _send(
+		self, body: bytes, content_type: str, status: int = 200, headers: dict | None = None, cache: str = 'no-store'
+	) -> None:
 		self.send_response(status)
 		self.send_header('Content-Type', content_type)
 		self.send_header('Content-Length', str(len(body)))
-		self.send_header('Cache-Control', 'no-store')
+		self.send_header('Cache-Control', cache)
 		for k, v in (headers or {}).items():
 			self.send_header(k, v)
 		self.end_headers()
@@ -730,39 +769,24 @@ class Handler(BaseHTTPRequestHandler):
 			raise ApiError(409, 'There is no result yet.')
 		self._json(result_json(job))
 
-	def api_spot(self, jid: str) -> None:
-		"""Settle a spot the video could not: {"id": N, "choice": "apart" | "together"}. The MIDI
-		file is written again; answers with the result."""
-		job = self._job(jid)
-		if job.result is None or job.status != 'done':
-			raise ApiError(409, 'There is no result yet.')
-		body = self._body()
-		spots = job.result.spots
-		index = body.get('id')
-		if not isinstance(index, int) or not 0 <= index < len(spots):
-			raise ApiError(422, 'There is no such spot.')
-		try:
-			choose(spots[index], str(body.get('choice')))
-		except ValueError as e:
-			raise ApiError(422, _sentence(e)) from e
-		job.result.notes.sort(key=lambda n: (n.start, n.pitch))
-		write_midi(os.path.join(job.dir, 'output.mid'), job.result.notes, job.result.tempo, track_names=job.names)
-		self._json(result_json(job))
-
-	def api_spot_picture(self, jid: str, index: str) -> None:
-		"""The video frames around a spot, cut to its keys (see spots.picture)."""
+	def api_view_frame(self, jid: str, number: str) -> None:
+		"""Frame N of the video, cut to the rows the comparison view shows (see view_json)."""
 		job = self._job(jid)
 		if job.result is None or not job.video or not os.path.exists(job.video):
 			raise ApiError(409, 'There is no result yet.')
-		spots = job.result.spots
-		i = int(index)
-		if not 0 <= i < len(spots):
-			raise ApiError(404, 'There is no such spot.')
+		if job.frames is None:
+			job.frames = FrameReader(job.video)
 		try:
-			png = picture(job.video, spots[i], job.result.keyboard, job.result.offset)
+			frame = job.frames.read(int(number))
 		except ValueError as e:
-			raise ApiError(422, _sentence(e)) from e
-		self._send(png, 'image/png')
+			raise ApiError(404, _sentence(e)) from e
+		y0, y1 = _view_rows(job)
+		frame = frame[y0:y1]
+		if frame.shape[1] > VIEW_WIDTH:
+			h = max(1, round(frame.shape[0] * VIEW_WIDTH / frame.shape[1]))
+			frame = cv2.resize(frame, (VIEW_WIDTH, h), interpolation=cv2.INTER_AREA)
+		jpeg = cv2.imencode('.jpg', frame, [cv2.IMWRITE_JPEG_QUALITY, 88])[1].tobytes()
+		self._send(jpeg, 'image/jpeg', cache='private, max-age=3600')
 
 	def api_midi(self, jid: str) -> None:
 		"""The MIDI file: every track, or ?track=N for one track on its own."""

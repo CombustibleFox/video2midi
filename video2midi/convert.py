@@ -23,7 +23,6 @@ from .midi import write_midi
 from .notes import Note, Settings, assign_tracks, detect
 from .roll import build_roll
 from .scene import Scene, analyse
-from .spots import Spot, find_spots
 from .tempo import TempoMap, timing
 from .video import Video
 
@@ -55,7 +54,6 @@ class Result:
 	duration: float = 0.0  # of the part of the video read
 	tempo: TempoMap = field(default_factory=lambda: TempoMap.constant(120.0))
 	offset: float = 0.0  # video time of the file's time 0
-	spots: list[Spot] = field(default_factory=list)  # what the video cannot settle (see spots.py)
 
 
 class Cancelled(Exception):
@@ -145,13 +143,12 @@ def convert(
 		if live is not None:
 			live.finish()
 
-	info: dict = {'speed': round(scene.speed, 1), 'band': scene.band}
+	info: dict = {'speed': round(scene.speed, 1), 'band': scene.band, 'hit': scene.hit, 'fps': scene.fps}
 	notes = detect(roll, kb, options.settings, info)
 	# notes start when their bar reaches the keys; keep only what lies in the part asked for
 	notes = [n for n in notes if n.end > options.start and n.start < end]
 	notes = assign_tracks(notes, options.settings, info)
 	notes, tempo, offset = timing(notes, options.bpm, options.tempo_changes, options.grid, options.trim)
-	spots = find_spots(notes, scene.fps) if options.grid == 'off' else []
 	names = track_names(notes)
 	write_midi(output, notes, tempo, track_names=names)
 
@@ -165,8 +162,6 @@ def convert(
 		+ (f'; the file starts at {offset:.2f} s of the video' if offset >= 0.005 else '')
 		+ (f'; the file starts {-offset:.2f} s before the video, on a beat' if offset <= -0.005 else ''),
 	)
-	if spots:
-		log(f'{len(spots)} chords whose notes start a little apart in the video: check them in the browser window')
 	duration = end - options.start
 	if options.debug_dir and notes:
 		roll_img = draw_piano_roll(notes, max(n.end for n in notes), kb.keys[0].note, kb.keys[-1].note)
@@ -174,7 +169,7 @@ def convert(
 		with open(os.path.join(options.debug_dir, 'info.txt'), 'w', encoding='utf-8') as f:
 			for k, v in info.items():
 				f.write(f'{k}: {v}\n')
-	return Result(notes, kb, info, duration, tempo, offset, spots)
+	return Result(notes, kb, info, duration, tempo, offset)
 
 
 __all__ = ['Cancelled', 'NoBarsError', 'Options', 'Result', 'Scene', 'convert', 'locate_keyboard', 'track_names']

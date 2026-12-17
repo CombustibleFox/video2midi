@@ -62,6 +62,13 @@ it in your browser. Videos stay on your computer.
    it is trimmed off (untick *Start the file at the first note* to keep it). *Adjust and
    convert again* goes back to step 2 with everything kept.
 
+   *Compare with the video*, under the roll, shows the video at the playhead with the
+   MIDI file's notes drawn over it as outlines that fall with the video's own bars. A bar
+   inside an outline is a note the file got right; a bar with no outline is a missed note;
+   an empty outline is an extra one. Keys the file plays at that moment are filled in.
+   Step a frame at a time with the buttons or the `,` and `.` keys; `O` hides the
+   outlines. Hover an outline to see its note, click it to go to the frame it starts in.
+
 *More options* holds sensitivity, shortest note, colour difference between hands, part
 of the video, a fixed tempo instead of the one found in the music, whether to follow tempo
 changes and whether the file starts at the first note (the same options as the command

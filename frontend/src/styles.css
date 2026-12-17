@@ -298,19 +298,17 @@ input.note-input { width: 64px; padding: 5px 8px; }
   border: 1px solid var(--line); border-radius: calc(var(--radius) - 4px); color: var(--muted); }
 
 /* Chords the video isn't sure about (results) */
-.spots summary { font-weight: 600; }
-.spot-list { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
-.spot { border: var(--border-w) solid var(--line); border-radius: var(--radius); padding: 6px 10px; }
-.spot.together { border-color: var(--accent); }
-.spot-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-.spot-row .spacer { flex: 1; }
-.spot-notes { display: flex; gap: 8px; font-variant-numeric: tabular-nums; }
-.spot-notes sup { color: var(--muted); font-size: 10px; margin-left: 1px; }
-.spot .seg { display: flex; gap: 8px; }
-.spot .seg-item { display: inline-flex; align-items: center; gap: 2px; }
+.compare > summary { font-weight: 600; color: var(--text); }
+.compare-help { margin: 6px 0 10px; padding-left: 18px; display: flex; flex-direction: column; gap: 3px; font-size: 13.5px; }
+.compare-help .good { color: var(--ok); font-weight: 600; } .compare-help .bad { color: var(--err); font-weight: 600; }
+kbd { font: 600 12px var(--font); padding: 1px 5px; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; background: var(--field-bg); }
+.compare-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 8px; }
+.compare-tools .spacer { flex: 1; }
+.compare-tools .clock { min-width: 150px; text-align: center; }
+.compare-view { position: relative; background: #000; border-radius: calc(var(--radius) - 2px); overflow: hidden; border: var(--border-w) solid var(--card-border); }
+.compare-view svg { display: block; width: 100%; max-height: 62vh; }
+.compare-view .mnote { cursor: pointer; }
+.compare-view .mnote:hover rect:last-child { stroke-width: 4; }
+.compare-failed { position: absolute; left: 10px; bottom: 10px; margin: 0; }
 button.link { background: none; border: 0; padding: 0; color: var(--accent); text-decoration: underline; cursor: pointer; font: inherit; }
 button.icon { padding: 2px 8px; min-width: 0; }
-.frames-btn { padding: 4px 12px; font-size: 13px; font-weight: 600; }
-.frames-btn::before { content: "\25B8"; display: inline-block; margin-right: 6px; transition: transform .15s; }
-.frames-btn.on::before { transform: rotate(90deg); }
-.spot-picture { display: block; max-width: 100%; margin-top: 8px; border-radius: calc(var(--radius) / 2); }

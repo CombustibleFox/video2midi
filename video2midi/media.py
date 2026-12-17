@@ -8,6 +8,7 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 from typing import TYPE_CHECKING
 
 import cv2
@@ -15,7 +16,10 @@ import cv2
 if TYPE_CHECKING:
 	from collections.abc import Callable
 
+	import numpy as np
+
 MAX_CLIP = 60.0  # seconds
+_NOWHERE = -(1 << 40)  # FrameReader: no frame read yet
 STALE_DAYS = 30  # YouTube changes often; older yt-dlp versions stop working
 # Video only; prefer H.264 so OpenCV can decode it without a transcode. 720p is plenty.
 FORMAT = 'bestvideo[height<=1080][vcodec^=avc1]/bestvideo[height<=1080]/best[height<=1080]/best'
@@ -238,6 +242,47 @@ def grab_frame(path: str, t: float) -> bytes:
 		msg = 'there is no frame at that time'
 		raise ValueError(msg)
 	return cv2.imencode('.png', frame)[1].tobytes()
+
+
+class FrameReader:
+	"""Single frames of a video by number, quick to step through: the video stays open and the
+	next frame is read on from the last one rather than sought (seeking goes back to a key frame
+	and decodes forward). Frame n is the n-th frame decoded, as the converter counts them."""
+
+	def __init__(self, path: str) -> None:
+		self.path = path
+		self._cap: cv2.VideoCapture | None = None
+		self._next = _NOWHERE  # number of the frame the next read gives
+		self._lock = threading.Lock()
+
+	def read(self, n: int) -> np.ndarray:
+		with self._lock:
+			if self._cap is None:
+				self._cap = cv2.VideoCapture(self.path)
+				if not self._cap.isOpened():
+					self._cap = None
+					msg = 'the video cannot be opened'
+					raise ValueError(msg)
+			cap = self._cap
+			if not 0 <= n - self._next <= 8:  # a few frames on: read through them; else seek
+				cap.set(cv2.CAP_PROP_POS_FRAMES, n)
+				self._next = n
+			frame = None
+			while self._next <= n:
+				ok, frame = cap.read()
+				if not ok or frame is None:
+					self._next = _NOWHERE
+					msg = 'there is no frame at that time'
+					raise ValueError(msg)
+				self._next += 1
+			return frame
+
+	def close(self) -> None:
+		with self._lock:
+			if self._cap is not None:
+				self._cap.release()
+				self._cap = None
+			self._next = _NOWHERE
 
 
 def cut_clip(path: str, start: float, duration: float, out: str) -> str:
