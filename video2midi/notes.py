@@ -133,8 +133,39 @@ def _fill_outlines(p: np.ndarray, cells_per_key: float, info: dict) -> np.ndarra
 	return out
 
 
+def _halo(lab: np.ndarray, d: np.ndarray, reach: int, ratio: float = 0.8, apart: float = 25.0, min_run: int = 3) -> np.ndarray:
+	"""Cells lit by the glow around a bar rather than by a bar: weaker than the strongest cell
+	within `reach` cells on the same row, and of another colour (glows are darker and more
+	saturated than the bar that casts them, and fill the gaps between the bars of a chord).
+	A black key's bar beside a white key's bar of the same hand is only a shade darker, so it
+	is not taken for one."""
+	n, nc = d.shape
+	if n > 4096:  # in blocks of rows: the colours of the brightest cells take as much memory as the roll
+		return np.concatenate(
+			[_halo(lab[i : i + 4096], d[i : i + 4096], reach, ratio, apart, min_run) for i in range(0, n, 4096)]
+		)
+	best = d.copy()
+	col = lab.copy()
+	for s in range(1, reach + 1):
+		for sh in (s, -s):
+			src = slice(max(0, -sh), nc - max(0, sh))
+			dst = slice(max(0, sh), nc - max(0, -sh))
+			better = d[:, src] > best[:, dst]
+			best[:, dst] = np.where(better, d[:, src], best[:, dst])
+			col[:, dst] = np.where(better[..., None], lab[:, src], col[:, dst])
+	halo = (d < ratio * best) & (np.linalg.norm(lab - col, axis=2) > apart)
+	# the outline between two bars and the strokes of a letter on a bar are a cell or two wide;
+	# a glow fills the gap between bars, most of a key
+	if min_run > 1:
+		k = np.ones((1, min_run), np.uint8)
+		halo = cv2.morphologyEx(halo.astype(np.uint8), cv2.MORPH_OPEN, k, borderType=cv2.BORDER_REPLICATE).astype(bool)
+	return halo
+
+
 PRICE = 0.3  # share of a bar's area that must be explained for its key to be on
 PRICE_BLACK = PRICE
+GLOW_SHARE = 0.5  # a note whose bar is mostly another bar's glow is dropped
+SAME_BAR = 5.0  # colour difference (CIE Lab) below which two cells show the same bar
 
 
 @dataclass
@@ -319,7 +350,10 @@ def detect(roll: Roll, kb: Keyboard, settings: Settings, info: dict | None = Non
 	info['threshold'] = round(thr, 1)
 	# sensitivity moves where a bar begins; how fast it becomes certain follows the bars' contrast
 	p = np.clip((d - 0.5 * thr) / base, 0, 1).astype(np.float32)
-	p = _fill_outlines(p, CELLS, info)
+	halo = _halo(lab, d, CELLS)
+	filled = _fill_outlines(p, CELLS, info)
+	halo &= filled <= p  # the dark inside of an outlined bar is not a glow
+	p = filled
 	geo = _learn_geometry(kb, roll.edges, p)
 	info['bars'] = f'white bars {1 - 2 * geo.white_trim:.0%} of a key wide, black bars {geo.black_scale:.0%} of a black key'
 	# a black key's bar beside a white key's bar shows only in part: it pays for less of its area
@@ -328,16 +362,15 @@ def detect(roll: Roll, kb: Keyboard, settings: Settings, info: dict | None = Non
 	# bars lose a row or two to their outlines and rounded ends: a little shorter still counts
 	min_rows = max(2, int(round(0.6 * settings.min_duration / roll.step)))
 	edge = max(2, int(round(0.03 / roll.step)))
-	seam_rows = max(2, int(round(0.012 / roll.step)))
+	# the gap between two bars of one key can be a few frames wide, filled with glow; in outlined
+	# bars the dark insides are not gaps, only the outlines between bars are
+	seam_rows = max(2, int(round((0.012 if info.get('outlined') else 0.025) / roll.step)))
 	notes: list[Note] = []
 	times = roll.times
+	owns = [_own_cells(geo.cover[k], key.black) for k, key in enumerate(kb.keys)]
+	found: list[tuple[int, int, int, bool, np.ndarray]] = []  # key, rows, looks like a glow, colour
 	for k, key in enumerate(kb.keys):
-		# the cells of the key's bar (a black key's: its middle). A white key's include those a
-		# black key's bar may cover too: judged over the whole width, a letter or a black key's
-		# bar over part of it does not make it look like background.
-		own = geo.cover[k] >= (0.75 if key.black else 0.5 * geo.cover[k].max())
-		if not own.any():
-			own = geo.cover[k] >= geo.cover[k].max() * 0.5
+		own = owns[k]
 		level = p[:, own].mean(axis=1)
 		seam = _seams(lab[:, own], seam_rows)
 		for a, b, joined in _segments(states[:, k], level, seam, min_rows):
@@ -348,12 +381,81 @@ def detect(roll: Roll, kb: Keyboard, settings: Settings, info: dict | None = Non
 				and np.median(level[a : min(b, a + 2 * edge)]) - level[max(0, a - 2 * edge) : a].min() < 0.2
 			):
 				continue
-			bgr = np.median(roll.colors[a:b][:, own].reshape(-1, 3), axis=0)
-			notes.append(Note(key.note, float(times[a]), float(times[b - 1] + roll.step), tuple(int(x) for x in bgr)))
+			# lit only by the glow of the bars beside it, or (a black key) by a white bar's spill
+			glow = bool(halo[a:b][:, own].mean() >= GLOW_SHARE) or (
+				key.black and _spill(k, a, b, owns, states, geo.cover, p, halo, lab)
+			)
+			found.append((k, a, b, glow, np.median(lab[a:b][:, own].reshape(-1, 3), axis=0)))
+	# a glow comes and goes with the bar that casts it (a little inside its ends, where the
+	# bar is rounded and glows less); a dim bar of its own does not
+	tol = max(2, int(round(0.03 / roll.step)))
+	inside = max(tol, int(round(0.15 / roll.step)))
+	bars = [(k, a, b, col) for k, a, b, glow, col in found if not glow]
+	glows = 0
+	for k, a, b, glow, col in found:
+		if glow and any(
+			abs(j - k) <= 2 and -tol <= a - c <= inside and -tol <= e - b <= inside and _same_hue(col, col2)
+			for j, c, e, col2 in bars
+		):
+			glows += 1
+			continue
+		bgr = np.median(roll.colors[a:b][:, owns[k]].reshape(-1, 3), axis=0)
+		notes.append(Note(kb.keys[k].note, float(times[a]), float(times[b - 1] + roll.step), tuple(int(x) for x in bgr)))
+	info['glows'] = glows
 	notes.sort(key=lambda x: (x.start, x.pitch))
 	notes = _drop_bursts(notes, info)
 	_together(notes, 2.0 * roll.step)
 	return notes
+
+
+def _same_hue(glow: np.ndarray, bar: np.ndarray) -> bool:
+	"""Whether a glow (CIE Lab) can come from a bar: a glow has the hue of its bar, a bar of
+	the other hand another one. Grey and white bars cast glows of any tint."""
+	g, c = glow[1:], bar[1:]
+	ng, nc = float(np.linalg.norm(g)), float(np.linalg.norm(c))
+	if ng < 8 or nc < 8:
+		return True
+	return float(g @ c) / (ng * nc) > np.cos(np.radians(45))
+
+
+def _own_cells(cover: np.ndarray, black: bool) -> np.ndarray:
+	"""The cells of a key's bar (a black key's: its middle). A white key's include those a
+	black key's bar may cover too: judged over the whole width, a letter or a black key's bar
+	over part of it does not make it look like background."""
+	own = cover >= (0.75 if black else 0.5 * cover.max())
+	return own if own.any() else cover >= 0.5 * cover.max()
+
+
+def _spill(
+	k: int,
+	a: int,
+	b: int,
+	owns: list[np.ndarray],
+	states: np.ndarray,
+	cover: np.ndarray,
+	p: np.ndarray,
+	halo: np.ndarray,
+	lab: np.ndarray,
+) -> bool:
+	"""A black key's lane lies partly under its white neighbours' bars. While a neighbour is
+	held, only the part of the lane outside that bar tells whether the black key's own bar is
+	there: a white bar a little wider than its key, or its glow, lights the rest."""
+	free = owns[k].copy()
+	for j in (k - 1, k + 1):
+		if 0 <= j < len(cover) and states[a:b, j].mean() > 0.5 and halo[a:b][:, owns[j]].mean() < GLOW_SHARE:
+			under = owns[k] & (cover[j] >= 0.1)
+			core = owns[j] & (cover[k] < 0.1)
+			if under.any() and core.any():
+				# where the lanes overlap, a black key's own bar shows in its own shade, drawn over
+				# the white bar; the white bar's spill is the white bar's colour
+				here = np.median(lab[a:b][:, under].reshape(-1, 3), axis=0)
+				there = np.median(lab[a:b][:, core].reshape(-1, 3), axis=0)
+				if np.linalg.norm(here - there) > SAME_BAR:
+					return False
+			free &= cover[j] < 0.1
+	if free.all() or not free.any():
+		return False
+	return bool(halo[a:b][:, free].mean() >= GLOW_SHARE or p[a:b][:, free].mean() < 0.5)
 
 
 def _together(notes: list[Note], within: float) -> None:
@@ -404,6 +506,48 @@ def _hue_sat(bgr: tuple[int, int, int]) -> tuple[float, float, float]:
 	return float(h) * 360 / 256, float(s) / 255, float(v) / 255
 
 
+def _one_track(notes: list[Note], info: dict, why: str) -> list[Note]:
+	for x in notes:
+		x.track = 0
+	info['tracks'] = why
+	return notes
+
+
+def _by_shade(notes: list[Note], info: dict) -> list[Note] | None:
+	"""Two hands in shades a hue histogram does not tell apart: white and a pale tint, or a
+	light and a dark blue. The bar colours fall in two tight, well separated groups (CIE Lab
+	colour plane) that play in different ranges, and the darker group is not just the black
+	keys (which many renderers draw a shade darker). None when there are no such groups."""
+	if len(notes) < 20:
+		return None
+	bgr = np.array([x.color for x in notes], np.uint8).reshape(-1, 1, 3)
+	ab = to_lab(bgr).reshape(-1, 3)[:, 1:].astype(np.float32)
+	crit = (cv2.TERM_CRITERIA_EPS + cv2.TERM_CRITERIA_MAX_ITER, 50, 0.1)
+	cv2.setRNGSeed(1)
+	_, lbl, cen = cv2.kmeans(ab, 2, None, crit, 5, cv2.KMEANS_PP_CENTERS)
+	lbl = lbl.ravel()
+	groups = [lbl == g for g in (0, 1)]
+	if min(g.mean() for g in groups) < 0.1:
+		return None
+	apart = float(np.linalg.norm(cen[0] - cen[1]))
+	spread = float(np.sqrt(np.mean([np.median(np.sum((ab[g] - cen[i]) ** 2, axis=1)) for i, g in enumerate(groups)])))
+	pitches = np.array([x.pitch for x in notes])
+	black = np.isin(pitches % 12, (1, 3, 6, 8, 10))
+	low = [float(np.median(pitches[g])) for g in groups]
+	if (
+		apart < 6
+		or apart < 5 * max(spread, 0.5)
+		or abs(black[groups[0]].mean() - black[groups[1]].mean()) > 0.25
+		or abs(low[0] - low[1]) < 5
+	):
+		return None
+	first = int(np.argmin(low))  # the lower group is the left hand
+	for x, g in zip(notes, lbl):
+		x.track = 0 if g == first else 1
+	info['tracks'] = 'two shades'
+	return notes
+
+
 def assign_tracks(notes: list[Note], settings: Settings, info: dict | None = None) -> list[Note]:  # noqa: PLR0911
 	"""Give every note a track: by the colour of its bar (one colour per hand), by a split
 	point, or all on one."""
@@ -421,11 +565,8 @@ def assign_tracks(notes: list[Note], settings: Settings, info: dict | None = Non
 	hsv = np.array([_hue_sat(x.color) for x in notes])
 	sat = hsv[:, 1]
 	colored = sat > 0.25
-	if colored.mean() < 0.5:  # white or grey bars: one colour for everything
-		for x in notes:
-			x.track = 0
-		info['tracks'] = 'one colour'
-		return notes
+	if colored.mean() < 0.5:  # white or grey bars: one colour, unless two pale shades
+		return _by_shade(notes, info) or _one_track(notes, info, 'one colour')
 	hue = hsv[:, 0]
 	# peaks of the circular hue histogram
 	hist, _ = np.histogram(hue[colored], bins=72, range=(0, 360))
@@ -439,10 +580,8 @@ def assign_tracks(notes: list[Note], settings: Settings, info: dict | None = Non
 		c = i * 5 + 2.5
 		if all(min(abs(c - p), 360 - abs(c - p)) >= tol for p in peaks):
 			peaks.append(c)
-	if len(peaks) <= 1:
-		for x in notes:
-			x.track = 0
-		return notes
+	if len(peaks) <= 1:  # one hue: maybe a light and a dark shade of it
+		return _by_shade(notes, info) or _one_track(notes, info, 'one colour')
 	# rainbow bars (colour follows pitch): one track
 	pitches = np.array([x.pitch for x in notes])
 	order = np.argsort(pitches[colored])

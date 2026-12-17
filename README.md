@@ -136,15 +136,21 @@ hands on a real piano and blur quick repeats together.
    lighting cancel out. The threshold is learnt from the video. Hollow, outlined bars are
    filled in. How wide the bars are against the keys is learnt too, and the bars present
    in each row are worked out key by key (a Viterbi pass along the keyboard), so the
-   glow at a bar's edge or a neighbour's bar is not taken for another note.
+   glow at a bar's edge or a neighbour's bar is not taken for another note. Glow that
+   fills the gaps between the bars of a chord is told apart by colour: it is weaker than
+   the bar beside it and darker or more saturated. A black key whose lane is lit only by
+   the white bar beside it and that bar's glow is not taken for a note either.
 6. **Notes.** Each key's bar becomes a note, from the moment it reaches the keys to the
    moment its top passes. Note names printed on bars do not break them. Quick repeats of
-   one key (1/32, 1/64) are split at the outline or dark seam between their bars. Things
+   one key (1/32, 1/64) are split at the outline, dark seam or glow-filled gap between
+   their bars. Things
    that fade in rather than arrive with a sharp edge, and bursts where dozens of keys
    start at once (a scene change or flash), are dropped. Chord notes that start within a
    couple of pixels of each other start together.
-7. **Separate the hands.** The colours of the bars are clustered by hue. Tracks are
-   ordered from lowest to highest, so two colours become *Left hand* and *Right hand*.
+7. **Separate the hands.** The colours of the bars are clustered by hue. Hands in two
+   shades of one hue, or white and a pale tint, are told apart in the CIE Lab colour plane
+   (not when the darker shade is just the black keys). Tracks are ordered from lowest to
+   highest, so two colours become *Left hand* and *Right hand*.
 8. **Tempo.** The note onsets are matched against beat grids in 10-second windows, and
    the most likely tempo for each window is chained into sections with as few tempo
    changes as the music allows (a Viterbi pass). Where the tempo changes, the old and

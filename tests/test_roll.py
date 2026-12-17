@@ -14,7 +14,7 @@ from synth import Scene, random_notes, render
 from test_video2midi import assert_matches, in_video, run
 
 from video2midi.convert import NoBarsError, Options
-from video2midi.notes import Note, _drop_bursts, _fill_outlines, _segments
+from video2midi.notes import Note, Settings, _by_shade, _drop_bursts, _fill_outlines, _halo, _segments, assign_tracks, to_lab
 from video2midi.scene import analyse
 from video2midi.video import Video
 
@@ -122,3 +122,40 @@ def test_a_flash_is_not_notes() -> None:
 	run_ = [Note(60 + i, 5.0 + 0.03 * i, 5.03 + 0.03 * i) for i in range(16)]  # a quick scale
 	kept = _drop_bursts(chord + flash + run_, {})
 	assert kept == chord + run_
+
+
+def test_glow_between_the_bars_of_a_chord_is_found() -> None:
+	# three bright bars, a key apart, with a darker, more saturated green glow between them
+	bar, glow, back = (235, 245, 225), (30, 110, 40), (40, 30, 20)
+	row = [back] * 4 + ([bar] * 8 + [glow] * 8) * 2 + [bar] * 8 + [back] * 4
+	# a dark outline two cells wide inside the last bar is not a glow
+	row[-8:-6] = [(90, 90, 80)] * 2
+	bgr = np.array([row] * 3, np.uint8)
+	lab = to_lab(bgr)
+	d = np.linalg.norm(lab - to_lab(np.array([[back]], np.uint8)), axis=2)
+	halo = _halo(lab, d, 8)[1]
+	assert halo[12:20].all() and halo[28:36].all()  # the gaps
+	assert not halo[4:12].any() and not halo[20:28].any()  # the bars
+	assert not halo[-8:-6].any()  # the outline
+
+
+def _notes(colors_pitches: list[tuple[tuple[int, int, int], int]]) -> list[Note]:
+	return [Note(p, i * 0.25, i * 0.25 + 0.2, c) for i, (c, p) in enumerate(colors_pitches)]
+
+
+def test_two_pale_shades_are_two_hands() -> None:
+	rng = np.random.default_rng(3)
+	white, green = (247, 244, 241), (219, 243, 236)  # BGR: white and a pale green (Suzume)
+	notes = _notes([(white, int(p)) for p in rng.integers(64, 90, 60)] + [(green, int(p)) for p in rng.integers(40, 66, 40)])
+	info: dict = {}
+	assign_tracks(notes, Settings(), info)
+	assert info['tracks'] == 'two shades'
+	assert all(n.track == (1 if n.color == white else 0) for n in notes)
+
+
+def test_black_keys_in_a_darker_shade_are_one_hand() -> None:
+	rng = np.random.default_rng(4)
+	blue, dark = (230, 160, 60), (196, 136, 51)  # a hand's colour, and 0.85 of it on black keys
+	pitches = [int(p) for p in rng.integers(40, 90, 100)]
+	notes = _notes([(dark if p % 12 in (1, 3, 6, 8, 10) else blue, p) for p in pitches])
+	assert _by_shade(notes, {}) is None
