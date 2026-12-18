@@ -493,10 +493,14 @@ def detect(roll: Roll, kb: Keyboard, settings: Settings, info: dict | None = Non
 		)
 	if named_video:  # a cut where the key went dark that a name confirms is no doubt
 		dark_cuts = {(k, a) for k, a in dark_cuts if not keyed[k][3][a : a + letter_rows // 2].any()}
+	nameless = 0
 	for k, key in enumerate(kb.keys):
 		own = owns[k]
-		level, named, pieces, _ = keyed[k]
+		level, named, pieces, letters = keyed[k]
 		for a, b, joined in pieces:
+			if named_video and _nameless(a, b, letters, letter_rows):
+				nameless += 1
+				continue
 			# a bar starts abruptly; a glow, a light or a picture in the background fades in
 			if (
 				not joined
@@ -529,10 +533,26 @@ def detect(roll: Roll, kb: Keyboard, settings: Settings, info: dict | None = Non
 			Note(kb.keys[k].note, float(times[a]), float(times[b - 1] + roll.step), tuple(int(x) for x in bgr), doubt=why)
 		)
 	info['glows'] = glows
+	info['nameless'] = nameless
+	# the roll goes on above the keys after the last frame that shows them; what starts there never
+	# reached the keys, and is often the end screen's text over the last frames of the keyboard
+	shown = getattr(roll, 'lights', None)
+	if shown is not None and len(shown.times):
+		last = float(shown.times[-1])
+		unplayed = sum(x.start > last for x in notes)
+		notes = [x for x in notes if x.start <= last]
+		info['unplayed'] = unplayed
 	notes.sort(key=lambda x: (x.start, x.pitch))
 	notes = _drop_bursts(notes, info)
 	_together(notes, 2.0 * roll.step)
 	return notes
+
+
+def _nameless(a: int, b: int, letters: np.ndarray, rows: int) -> bool:
+	"""Where every bar carries its name (`rows` tall), a bar on rows a-b shorter than a name
+	with none on it or just past its end: something else falling past the keys, such as the
+	marker that comes with a new key signature."""
+	return b - a < rows and not letters[max(0, a - 2) : b + rows // 2].any()
 
 
 DOUBTS = {  # why a note may be wrong, and what to look for in the video

@@ -28,6 +28,7 @@ from video2midi.notes import (
 	_lit_short,
 	_name_starts,
 	_named_short,
+	_nameless,
 	_rejoin_lit,
 	_seams,
 	_segments,
@@ -102,6 +103,16 @@ def test_note_names_on_the_bars_do_not_split_them(tmp_path) -> None:
 	scene.notes = random_notes(scene, 40, seed=5)
 	result = run(scene, tmp_path, Options(trim=False))
 	assert_matches(in_video(result), scene.notes, scene.fps)
+
+
+def test_bars_still_above_the_keys_when_the_video_ends_are_not_notes(tmp_path) -> None:
+	# the video goes on with an end screen: the bars above the keys in the last frame never reach them
+	scene = Scene(duration=7.5, outro=1.5)
+	played = [n for n in random_notes(scene, 30, seed=3) if n[2] < 5.5]
+	scene.notes = sorted([*played, (60, 6.3, 6.6, 1), (43, 6.4, 6.9, 0), (72, 6.8, 7.0, 1)], key=lambda n: (n[1], n[0]))
+	found = in_video(run(scene, tmp_path, Options(trim=False)))
+	assert_matches(found, played, scene.fps)
+	assert all(n.start < scene.duration - scene.outro for n in found)
 
 
 NAMED = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data', 'named_bars.npz')
@@ -228,6 +239,19 @@ def test_names_at_the_bottom_of_every_bar_mark_where_notes_start() -> None:
 	quiet = [(level[0], None, other[i], np.zeros(n, bool)) for i in range(3)]
 	assert not _name_starts(quiet, states, rows, 4, {}, set(), [False] * 3)
 	assert [p for _, _, p, _ in quiet] == other
+
+
+def test_a_short_bar_without_a_name_is_not_a_note_where_bars_have_names() -> None:
+	rows = 30  # a name's height
+	letters = np.zeros(400, bool)
+	letters[100:120] = True  # a short note under its name, which runs past the bar's top
+	letters[205:230] = True  # a bar as short as its name
+	assert not _nameless(110, 118, letters, rows)
+	assert not _nameless(200, 210, letters, rows)
+	# a marker falling past the keys: short, and no name on it
+	assert _nameless(300, 310, letters, rows)
+	# a long bar is kept even when its name was not seen
+	assert not _nameless(300, 360, letters, rows)
 
 
 def test_video_without_falling_bars_is_refused(tmp_path) -> None:

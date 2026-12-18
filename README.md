@@ -195,10 +195,14 @@ bars closely, they help tell repeated notes apart (step 6).
    every note's name at the bottom of its bar; once most bars start with a name, a name is
    taken as the start of a note: a bar is cut where a name sits inside it (a note struck
    again with no gap to see, the name hiding even the bars' rounded corners), and a note
-   starts at the bottom of its name where the letters dim a dark bar. Things
+   starts at the bottom of its name where the letters dim a dark bar. In such a video, a
+   bar shorter than a name with no name on it is something else falling past the keys (the
+   marker that comes with a new key signature) and is dropped. Things
    that fade in rather than arrive with a sharp edge, and bursts where dozens of keys
-   start at once (a scene change or flash), are dropped. Chord notes that start within a
-   couple of pixels of each other start together.
+   start at once (a scene change or flash), are dropped. So is whatever starts after the
+   last frame that shows the keys: it never reached them (and where the video goes on to
+   an end screen, it is often that screen's text fading in over the last frames). Chord
+   notes that start within a couple of pixels of each other start together.
 7. **Separate the hands.** The colours of the bars are clustered by hue. Hands in two
    shades of one hue, or white and a pale tint, are told apart in the CIE Lab colour plane
    (not when the darker shade is just the black keys). A video that changes its colours on

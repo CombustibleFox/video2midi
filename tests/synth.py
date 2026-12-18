@@ -34,6 +34,7 @@ class Scene:
 	noise: float = 2.0
 	separators: bool = True  # thin grey lines between white keys
 	intro: float = 0.0  # seconds of title card before the keyboard appears
+	outro: float = 0.0  # seconds of end screen after the keyboard
 	# Synthesia-style: a key struck again right as its previous note ends stays dark for this many
 	# frames at the start of the new note
 	restrike_dark: int = 0
@@ -85,6 +86,11 @@ def render(scene: Scene, path: str) -> None:
 		img = np.full((h, w, 3), scene.background, np.uint8)
 		if t < scene.intro:
 			cv2.putText(img, 'MY PIANO COVER', (w // 6, h // 2), cv2.FONT_HERSHEY_SIMPLEX, 2, (240, 240, 240), 4)
+			writer.write(img)
+			continue
+		if t >= scene.duration - scene.outro:
+			img[:] = 0
+			cv2.putText(img, 'THANKS FOR WATCHING', (w // 8, h // 5), cv2.FONT_HERSHEY_SIMPLEX, 1.5, (250, 250, 250), 4)
 			writer.write(img)
 			continue
 		active = {
