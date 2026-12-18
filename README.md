@@ -74,8 +74,10 @@ it in your browser. Videos stay on your computer.
    Notes the detector was unsure of get a dashed amber outline, and ◀ ▶ (or `N` and
    `Shift+N`) step from one to the next; hovering one says why: found only by its key
    lighting up or by its printed name, split or joined by the key's light, shorter than
-   two frames, a faint bar, or a key that hardly lit up while it played. On the
-   reference videos these few percent of the notes hold most of the mistakes.
+   two frames, a faint bar, or a key that hardly lit up while it played. A short note, or
+   one found by its printed name, is not flagged when its key lit up with it: grace notes
+   are short but right. On the reference videos these few percent of the notes hold most
+   of the mistakes (all of Avatar's flagged ones; Undertale, with none, gets 6 flags).
 
    **Fixing notes.** Click an outline (◀ ▶ also pick the note they go to) and use the
    buttons under the picture: *Looks right* (`K`) clears the amber flag, *Delete*,

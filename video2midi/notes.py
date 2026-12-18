@@ -541,6 +541,7 @@ DOUBTS = {
 DOUBT_SHORT = 2.0  # frames of the video
 DOUBT_FAINT = 0.4  # a bar's typical certainty (0-1) below which it is faint
 DOUBT_UNLIT = 0.3  # share of a note's frames its key is lit, below which it is unlit
+DOUBT_LIT = 0.5  # share of them, from which the key's light vouches for a short or name-only note
 
 
 def _doubts(
@@ -557,20 +558,28 @@ def _doubts(
 	"""Why the note of key `k` on rows a-b may be wrong, as keys of DOUBTS joined by commas."""
 	why = []
 	by_name, by_light = rescued
+	frame = lights.frame if lights is not None else 1 / (30 * step)
+	usable = lights is not None and bool(lights.usable[k])
+	# a key lit while the note plays vouches for it: grace notes are short, and short bars are
+	# often found by their printed name only, but are right when the key lights up with them
+	vouched = False
+	if usable:
+		near = (lights.rows >= a - 0.5 * frame) & (lights.rows < b + 0.5 * frame)
+		vouched = bool(near.any()) and lights.bright[near, k].mean() >= DOUBT_LIT
 	if by_name is not None and by_name[a:b].any():
-		why.append('label')
+		if not vouched:
+			why.append('label')
 	elif by_light is not None and by_light[a:b].any():
 		why.append('light')
 	if (k, a) in dark_cuts:
 		why.append('split')
 	if any(a < s < b for s in starts):
 		why.append('joined')
-	frame = lights.frame if lights is not None else 1 / (30 * step)
-	if b - a < DOUBT_SHORT * frame:
+	if b - a < DOUBT_SHORT * frame and not vouched:
 		why.append('short')
 	if np.median(level[a:b]) < DOUBT_FAINT:
 		why.append('faint')
-	if lights is not None and lights.usable[k]:
+	if usable:
 		inside = (lights.rows >= a + frame) & (lights.rows < b - frame)
 		if inside.sum() >= 2 and lights.bright[inside, k].mean() < DOUBT_UNLIT:
 			why.append('unlit')

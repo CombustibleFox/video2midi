@@ -374,9 +374,15 @@ def test_notes_say_why_they_may_be_wrong() -> None:
 	assert _doubts(0, 64, 120, level, none, {64}, {(0, 64)}, lights, 0.004) == 'split'
 	assert _doubts(0, 10, 120, level, none, {10, 64}, set(), lights, 0.004) == 'joined'
 	assert _doubts(0, 150, 190, level, none, {150}, set(), lights, 0.004) == 'faint'
-	assert _doubts(0, 10, 20, level, none, {10}, set(), lights, 0.004) == 'short'
+	unlit = _lit([(0, 200)])
+	# short, or found by its printed name only: in doubt unless the key lit up with it
+	by_name = np.zeros(200, bool)
+	by_name[10:20] = True
+	assert _doubts(0, 10, 20, level, none, {10}, set(), unlit, 0.004) == 'short'
+	assert _doubts(0, 10, 20, level, (by_name, None), {10}, set(), unlit, 0.004) == 'label,short'
+	assert _doubts(0, 10, 20, level, none, {10}, set(), lights, 0.004) == ''
+	assert _doubts(0, 10, 20, level, (by_name, None), {10}, set(), lights, 0.004) == ''
 	by_light = np.zeros(200, bool)
 	by_light[30:50] = True
 	assert _doubts(0, 30, 50, level, (None, by_light), {30}, set(), lights, 0.004) == 'light'
-	unlit = _lit([(0, 200)])
 	assert _doubts(0, 10, 60, level, none, {10}, set(), unlit, 0.004) == 'unlit'
