@@ -7,6 +7,7 @@
   --right: #4cc38a; --left: #5b9dff; --err: #ff6b6b; --ok: #4cc38a; --focus: #8fb6ff;
   --roll-a: #232833; --roll-b: #1b1f27; --roll-octave: #3b4252; --roll-edge: transparent; --playhead: #ffd166;
   --radius: 10px; --border-w: 1px; --font: system-ui, -apple-system, "Segoe UI", sans-serif; --head-font: var(--font);
+  --mono: ui-monospace, "SF Mono", "Cascadia Mono", "Segoe UI Mono", Menlo, Consolas, "DejaVu Sans Mono", "Liberation Mono", monospace;
   --head-weight: 700; --card-alpha: 1;
 }
 :root[data-theme="daylight"] {
@@ -86,6 +87,9 @@
   --radius: 6px; --border-w: 3px; --font: "Avenir Next", "Century Gothic", "Trebuchet MS", "Segoe UI", system-ui, sans-serif;
   --head-font: "Futura", "Century Gothic", "Avenir Next", "Trebuchet MS", sans-serif; --head-weight: 800;
 }
+
+/* One monospaced font for the whole app, in every theme: every character is the same width */
+:root, :root[data-theme] { --font: var(--mono); --head-font: var(--mono); }
 
 /* ---------- Base ---------- */
 * { box-sizing: border-box; }
@@ -284,7 +288,7 @@ footer { position: relative; z-index: 1; width: fit-content; max-width: 100%; ma
 .kbbusy { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px;
   background: rgba(0, 0, 0, .45); color: #fff; font-weight: 700; text-shadow: 0 1px 4px #000; }
 .kbbusy .track { width: min(360px, 70%); margin-top: 0; }
-.clabel { fill: #ff6b6b; stroke: #111; stroke-width: 3px; paint-order: stroke; font-weight: 700; font-family: system-ui, sans-serif; }
+.clabel { fill: #ff6b6b; stroke: #111; stroke-width: 3px; paint-order: stroke; font-weight: 700; font-family: var(--mono); }
 .row.between { justify-content: space-between; }
 .facts li.warn { background: color-mix(in srgb, var(--err) 15%, var(--btn-bg)); color: var(--err); }
 .octave { display: flex; flex-direction: column; gap: 6px; }
@@ -322,14 +326,14 @@ button.link { background: none; border: 0; padding: 0; color: var(--accent); tex
 button.icon { padding: 2px 8px; min-width: 0; }
 
 /* ---------- Note editor: timeline, transport + review bar, edit toolbar, inspector ---------- */
-.editor { --warn: #d99000; display: flex; flex-direction: column; gap: 6px; font-size: 13.5px; font-variant-numeric: tabular-nums; }
+.editor { --warn: #d99000; display: flex; flex-direction: column; gap: 6px; font-size: 13px; font-variant-numeric: tabular-nums; }
 :root[data-theme="paper"] .editor, :root[data-theme="daylight"] .editor { --warn: #a86a00; }
 .toolbar { display: flex; align-items: center; gap: 2px; min-height: 40px; padding: 4px; border: var(--border-w) solid var(--card-border); border-radius: calc(var(--radius) - 2px); background: var(--field-bg); }
 .toolbar .group { display: flex; gap: 2px; }
 .toolbar .spacer { flex: 1; }
 .toolbar .sep { width: 1px; align-self: stretch; margin: 4px 6px; background: var(--line); }
 .toolbar .tool, :root[data-playful="yes"] .toolbar .tool { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 32px; padding: 0 10px; border: 0; border-radius: 6px;
-  background: transparent; color: var(--text); font-size: 13.5px; font-weight: 500; box-shadow: none; transform: none; filter: none; white-space: nowrap; }
+  background: transparent; color: var(--text); font-size: 13px; font-weight: 500; box-shadow: none; transform: none; filter: none; white-space: nowrap; }
 .toolbar .tool.icon { width: 32px; padding: 0; }
 .toolbar .tool:hover:not(:disabled), :root[data-playful="yes"] .toolbar .tool:hover:not(:disabled) { background: color-mix(in srgb, var(--text) 9%, transparent); transform: none; box-shadow: none; filter: none; }
 .toolbar .tool:active:not(:disabled), :root[data-playful="yes"] .toolbar .tool:active:not(:disabled) { background: color-mix(in srgb, var(--text) 15%, transparent); transform: none; }
@@ -350,7 +354,7 @@ button.icon { padding: 2px 8px; min-width: 0; }
 .toolbar .review.done { padding: 0 10px; height: 32px; gap: 5px; color: var(--ok); background: color-mix(in srgb, var(--ok) 12%, transparent); font-weight: 600; }
 .inspector { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 14px; min-height: 30px; padding: 0 4px; }
 .inspector .note-id { display: inline-flex; align-items: center; gap: 6px; flex: none; }
-.inspector .note-id b { font-size: 14.5px; }
+.inspector .note-id b { font-size: 14px; }
 .inspector .dot { width: 10px; height: 10px; border-radius: 3px; flex: none; }
 .inspector .times { flex: none; }
 .inspector .flag { display: inline-flex; align-items: center; gap: 5px; color: var(--warn); min-width: 0; }
