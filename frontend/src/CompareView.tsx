@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { editNotes, NoteEdit, NoteOut, Result, viewFrameUrl } from "./api";
 import { fmtTime, noteName } from "./notes";
+import { IconAlign, IconCheck, IconEnd, IconEye, IconEyeOff, IconFlag, IconFrameBack, IconFrameFwd, IconHelp, IconJoin, IconNext, IconPause, IconPlay, IconPlus, IconPrev, IconScissors, IconStart, IconToStart, IconTrash, IconUndo } from "./Icons";
 
 interface Props {
   jobId: string;
@@ -25,6 +26,11 @@ interface Props {
  * The video at the playhead with the MIDI file's notes drawn over it, falling with the video's
  * own bars, so a person can see where the two disagree.
  */
+/** m:ss.ss, for the timecode */
+const clock = (t: number) => {
+  const x = Math.max(0, t);
+  return `${Math.floor(x / 60)}:${(x % 60).toFixed(2).padStart(5, "0")}`;
+};
 const MIN_BAR_PX = 7; // the shortest outline drawn, in pixels on screen
 const CHORD_REACH = 0.15; // seconds: as edits.CHORD_REACH
 const CHORD_TOGETHER = 0.005; // and edits.CHORD_TOGETHER
@@ -72,6 +78,7 @@ export default function CompareView({ jobId, res, time, duration, playing, color
   const [box, setBox] = useState<{ x0: number; y0: number; x1: number; y1: number } | null>(null); // dragged on the picture
   const press = useRef<{ x: number; y: number; add: boolean } | null>(null);
   const [adding, setAdding] = useState(false); // the next click on a bar adds it as a note
+  const [help, setHelp] = useState(false);
   const [peek, setPeek] = useState(false); // held down on the picture: the video alone
   const holdTimer = useRef(0);
   const peeked = useRef(false); // the press that ends a peek is not a click
@@ -306,7 +313,7 @@ export default function CompareView({ jobId, res, time, duration, playing, color
     if (res.tracks.length && off(res.tracks[track].color) > 200) return setEditError("That doesn't look like a bar: click inside one.");
     setAdding(false);
     await edit({ op: "add", pitch: key.pitch, start, end, track });
-    if (atKeys) setHint("This bar had already reached the keys, so its start is a guess: step back to where its bottom is on the dashed line and press Start at the line.");
+    if (atKeys) setHint("This bar had already reached the keys, so its start is a guess: step back to where its bottom is on the dashed line and press Start.");
   };
 
   // splitting where the picture is clicked: at the break in the bar nearest the click, if it shows one
@@ -369,8 +376,9 @@ export default function CompareView({ jobId, res, time, duration, playing, color
       if ((e.ctrlKey || e.metaKey) && (k === "z" || k === "Z")) {
         if (res.edits) edit({ op: "undo" });
       } else if (e.ctrlKey || e.metaKey || e.altKey) return;
-      else if (k === ",") step(-1);
-      else if (k === ".") step(1);
+      else if (k === "," || k === "<") step(e.shiftKey ? -Math.round(fps) : -1);
+      else if (k === "." || k === ">") step(e.shiftKey ? Math.round(fps) : 1);
+      else if (k === "?") setHelp((x) => !x);
       else if (k === "o" || k === "O") setOutlines((x) => !x);
       else if ((k === "n" || k === "N") && doubtful.length) jump(k === "n" ? 1 : -1);
       else if (k === "a" || k === "A") { setAdding((x) => !x); setSel(null); }
@@ -379,7 +387,8 @@ export default function CompareView({ jobId, res, time, duration, playing, color
       else if (!selected) return;
       else if (k === "Delete" || k === "Backspace") fix("delete");
       else if (k === "k" || k === "K" || k === "Enter") { if (selected.doubt?.length) approve(); }
-      else if (k === "s" || k === "S") { setCutting((x) => !x); setCutY(null); }
+      else if (k === "S" && e.shiftKey) { if (inside) fix("split"); }
+      else if (k === "s") { setCutting((x) => !x); setCutY(null); }
       else if (k === "j" || k === "J") fix("join");
       else if (k === "[") fix("start");
       else if (k === "]") fix("end");
@@ -513,88 +522,112 @@ export default function CompareView({ jobId, res, time, duration, playing, color
         {failed && <p className="notice err compare-failed">{failed}</p>}
       </div>
 
-      <Timeline duration={duration} time={tf} marks={doubtTimes} onSeek={onSeek} />
-      <div className="compare-tools">
-        <button type="button" className="primary play" onClick={onPlay} aria-label={playing ? "Pause" : "Play"} title="Space">{playing ? "⏸ Pause" : "▶ Play"}</button>
-        <button type="button" onClick={onRewind} aria-label="Back to the first note" title="Back to the first note (Home)">⏮</button>
-        <button type="button" onClick={() => step(-Math.round(fps))} title="One second back">−1 s</button>
-        <button type="button" onClick={() => step(-1)} title="One frame back (,)">◀ Frame</button>
-        <span className="clock" aria-live="polite">
-          {fmtTime(Math.max(0, tf))} · frame {n}<span className={"loading" + (loading ? " on" : "")} title="Loading the frame" aria-hidden />
-        </span>
-        <button type="button" onClick={() => step(1)} title="One frame on (.)">Frame ▶</button>
-        <button type="button" onClick={() => step(Math.round(fps))} title="One second on">+1 s</button>
-        <span className="spacer" />
-        {doubtful.length > 0 ? (
-          <span className="doubt-nav" title="Notes the detector was unsure of, drawn dashed in amber (N / Shift+N)">
-            <button type="button" onClick={() => jump(-1)}>◀</button>
-            <span className="doubt-text">
-              {atDoubt >= 0 ? `Note to check ${atDoubt + 1} of ${doubtful.length}` : `${doubtful.length} notes to check`}
-            </span>
-            <button type="button" onClick={() => jump(1)}>▶</button>
-          </span>
-        ) : res.notes.some((x) => x.doubt) === false && (res.edits ?? 0) > 0 ? (
-          <span className="doubt-nav done">✓ All checked</span>
-        ) : null}
-        <label className="inline" title="Draw the MIDI notes over the video (O)">
-          <input type="checkbox" checked={outlines} onChange={(e) => setOutlines(e.target.checked)} /> Show MIDI notes
-        </label>
-      </div>
+      <div className="editor">
+        <Timeline duration={duration} time={tf} marks={doubtTimes} onSeek={onSeek} />
 
-      {/* the buttons never move: the ones that don't apply are greyed out, and the text is under them */}
-      <div className="fixbar">
-        <button type="button" disabled={busy || !selected?.doubt?.length} onClick={approve}
-          title="The note is right as it is: clear its flag and go on to the next note to check (K)">✓ Looks right</button>
-        <button type="button" disabled={busy || (!selected && !multi)} onClick={() => (multi ? removePicked() : fix("delete"))}
-          title={multi ? "Remove all the picked notes (Delete)" : "Remove this note (Delete)"}>Delete</button>
-        <button type="button" disabled={busy || !selected} aria-pressed={cutting} className={cutting ? "on" : ""}
-          onClick={() => { setCutting((x) => !x); setCutY(null); }} title="Then click the note where it should split (S)">✂ Split…</button>
-        <button type="button" disabled={busy || !inside} onClick={() => fix("split")}
-          title="Split the note at the dashed line; step the video until the break is on the line">Split at the line</button>
-        <button type="button" disabled={busy || !selected} onClick={() => fix("join")} title="Make one note of this and the next note of the same key (J)">Join with next</button>
-        <button type="button" disabled={busy || !selected || tf >= selected.end - 0.02} onClick={() => fix("start")} title="Start the note at the dashed line ([)">Start at the line</button>
-        <button type="button" disabled={busy || !selected || tf <= selected.start + 0.02} onClick={() => fix("end")} title="End the note at the dashed line (])">End at the line</button>
-        <button type="button" disabled={busy || !chord} onClick={() => { setShowChord(false); fix("align"); }}
-          onMouseEnter={() => setShowChord(true)} onMouseLeave={() => setShowChord(false)} onFocus={() => setShowChord(true)} onBlur={() => setShowChord(false)}
-          title={chord ? "Start it with the notes it is struck with, and end it with them if they end near it (C)" : "No note of another key starts within 0.15 s of this one"}>Align with chord</button>
-        <span className="spacer" />
-        <button type="button" disabled={busy} aria-pressed={adding} className={adding ? "on" : ""}
-          onClick={() => { setAdding((x) => !x); setSel(null); }} title="Then click the bar of a note the MIDI missed (A)">+ Add a missed note</button>
-        <button type="button" className="undo" disabled={busy || !res.edits} onClick={() => edit({ op: "undo" })} title="Take back the last fix (Ctrl+Z)">
-          ↶ Undo{res.edits ? ` (${res.edits})` : ""}
-        </button>
-      </div>
-      <div className="fix-info" aria-live="polite">
-        {multi ? (
-          <p><b>{picks.length} notes picked.</b> Delete removes them all. Shift+click a note to add it or drop it; drag across the picture to pick the notes in a box.</p>
-        ) : cutting && selected ? (
-          <p>Click the note where it should split. It splits at the gap in the bar nearest your click, if the video shows one. Esc to cancel.</p>
-        ) : adding ? (
-          <p>Click the bar of a note the MIDI missed (a bar with no outline). Its length is read from the video, best with the whole bar above the dashed line. Esc to cancel.</p>
-        ) : selected ? (
-          <>
-            <p><b>{label(selected)}</b> · {fmtTime(selected.start)}–{fmtTime(selected.end)} ({(selected.end - selected.start).toFixed(2)} s)</p>
-            {selected.doubt?.length ? <p className="doubt">{why(selected)}</p> : null}
-          </>
-        ) : (
-          <p className="muted">Click a note's outline to fix it; Shift+click or drag a box to pick several. Esc, or a click away from the notes, lets go.</p>
+        <div className="toolbar" role="toolbar" aria-label="Playback">
+          <div className="group">
+            <button type="button" className="tool icon primary" onClick={onPlay} aria-label={playing ? "Pause" : "Play"} title={`${playing ? "Pause" : "Play"} · Space`}>
+              {playing ? <IconPause /> : <IconPlay />}
+            </button>
+            <button type="button" className="tool icon" onClick={onRewind} aria-label="Back to the first note" title="Back to the first note · Home"><IconToStart /></button>
+            <button type="button" className="tool icon" onClick={() => step(-1)} aria-label="Previous frame" title="Previous frame · , (Shift+, one second)"><IconFrameBack /></button>
+            <button type="button" className="tool icon" onClick={() => step(1)} aria-label="Next frame" title="Next frame · . (Shift+. one second)"><IconFrameFwd /></button>
+          </div>
+          <span className="timecode" aria-live="off">
+            <b>{clock(tf)}</b><span className="muted"> / {clock(duration)}</span>
+            <span className="frame">Frame {n}</span>
+            <span className={"loading" + (loading ? " on" : "")} aria-hidden title="Loading the frame" />
+          </span>
+          <span className="spacer" />
+          {doubtful.length > 0 ? (
+            <div className="review" title="Notes the detector was unsure of, outlined in dashed amber · N / Shift+N">
+              <button type="button" className="tool icon" onClick={() => jump(-1)} aria-label="Previous note to check"><IconPrev /></button>
+              <span className="count"><IconFlag size={14} /> {atDoubt >= 0 ? `${atDoubt + 1} / ${doubtful.length}` : `${doubtful.length} to check`}</span>
+              <button type="button" className="tool icon" onClick={() => jump(1)} aria-label="Next note to check"><IconNext /></button>
+            </div>
+          ) : (res.edits ?? 0) > 0 ? (
+            <span className="review done"><IconCheck size={14} /> All checked</span>
+          ) : null}
+          <button type="button" className={"tool icon" + (outlines ? "" : " on")} aria-pressed={!outlines} onClick={() => setOutlines((x) => !x)}
+            aria-label={outlines ? "Hide MIDI notes" : "Show MIDI notes"} title={`${outlines ? "Hide" : "Show"} MIDI notes · O (or hold the picture)`}>
+            {outlines ? <IconEye /> : <IconEyeOff />}
+          </button>
+          <button type="button" className={"tool icon" + (help ? " on" : "")} aria-pressed={help} aria-expanded={help} onClick={() => setHelp((x) => !x)}
+            aria-label="Help and shortcuts" title="Help and shortcuts · ?"><IconHelp /></button>
+        </div>
+
+        <div className="toolbar edit" role="toolbar" aria-label="Edit notes">
+          <button type="button" className="tool" disabled={busy || !selected?.doubt?.length} onClick={approve}
+            title="Mark correct: clear the flag and go to the next note to check · K"><IconCheck /><span className="lbl">Correct</span></button>
+          <span className="sep" />
+          <button type="button" className={"tool" + (cutting ? " on" : "")} disabled={busy || !selected} aria-pressed={cutting}
+            onClick={() => { setCutting((x) => !x); setCutY(null); }}
+            title="Split: then click the note where it splits · S (Shift+S splits at the keyboard line)"><IconScissors /><span className="lbl">Split</span></button>
+          <button type="button" className="tool" disabled={busy || !selected} onClick={() => fix("join")}
+            title="Join with the next note of the same key · J"><IconJoin /><span className="lbl">Join</span></button>
+          <button type="button" className="tool" disabled={busy || !selected || tf >= selected.end - 0.02} onClick={() => fix("start")}
+            title="Start the note at the keyboard line · ["><IconStart /><span className="lbl">Start</span></button>
+          <button type="button" className="tool" disabled={busy || !selected || tf <= selected.start + 0.02} onClick={() => fix("end")}
+            title="End the note at the keyboard line · ]"><IconEnd /><span className="lbl">End</span></button>
+          <button type="button" className="tool" disabled={busy || !chord} onClick={() => { setShowChord(false); fix("align"); }}
+            onMouseEnter={() => setShowChord(true)} onMouseLeave={() => setShowChord(false)} onFocus={() => setShowChord(true)} onBlur={() => setShowChord(false)}
+            title={chord ? "Align with the chord it is played with · C" : "Align with chord: no other note starts within 0.15 s"}><IconAlign /><span className="lbl">Align</span></button>
+          <span className="sep" />
+          <button type="button" className="tool danger" disabled={busy || (!selected && !multi)} onClick={() => (multi ? removePicked() : fix("delete"))}
+            title={multi ? "Delete the selected notes · Delete" : "Delete the note · Delete"}><IconTrash /><span className="lbl">Delete</span></button>
+          <span className="spacer" />
+          <button type="button" className={"tool" + (adding ? " on" : "")} disabled={busy} aria-pressed={adding}
+            onClick={() => { setAdding((x) => !x); pickOne(null); }} title="Add a missed note: then click its bar · A"><IconPlus /><span className="lbl">Add note</span></button>
+          <button type="button" className="tool" disabled={busy || !res.edits} onClick={() => edit({ op: "undo" })}
+            title={`Undo${res.edits ? ` (${res.edits} change${res.edits === 1 ? "" : "s"})` : ""} · Ctrl+Z`}><IconUndo /><span className="lbl">Undo</span></button>
+        </div>
+
+        <div className={"inspector" + (cutting || adding ? " mode" : "")} aria-live="polite">
+          {multi ? (
+            <span><b>{picks.length} notes selected</b><span className="muted"> · Delete removes them all</span></span>
+          ) : cutting && selected ? (
+            <span><b>Split</b><span className="muted"> · Click the note where it should split; it snaps to a gap in the bar. Esc to cancel.</span></span>
+          ) : adding ? (
+            <span><b>Add note</b><span className="muted"> · Click a bar with no outline; its length is read from the video. Esc to cancel.</span></span>
+          ) : selected ? (
+            <>
+              <span className="note-id"><i className="dot" style={{ background: color(selected) }} /><b>{noteName(selected.pitch)}</b>
+                {res.tracks.length > 1 && <span className="muted"> {res.tracks[selected.track]?.name}</span>}</span>
+              <span className="times">{clock(selected.start)} – {clock(selected.end)}<span className="muted"> · {(selected.end - selected.start).toFixed(2)} s</span></span>
+              {selected.doubt?.length ? <span className="flag"><IconFlag size={13} /> {why(selected)}</span> : null}
+            </>
+          ) : (
+            <span className="muted">Select a note to edit it · Shift+click or drag to select several</span>
+          )}
+          {editError && <span className="err">{editError}</span>}
+          {hint && !editError && <span className="hint">{hint}</span>}
+        </div>
+
+        {help && (
+          <div className="help-panel">
+            <dl className="legend">
+              <dt><i className="sw outline" /></dt><dd>A note in your MIDI, falling with the video</dd>
+              <dt><i className="sw good" /></dt><dd>Bar inside an outline: correct</dd>
+              <dt><i className="sw missed" /></dt><dd>Bar without an outline: missed (use Add note)</dd>
+              <dt><i className="sw extra" /></dt><dd>Outline without a bar: extra (use Delete)</dd>
+              <dt><i className="sw flag" /></dt><dd>Dashed amber: the detector was unsure</dd>
+              <dt><i className="sw line" /></dt><dd>Keyboard line: Start, End and Shift+S act here</dd>
+            </dl>
+            <table className="keys">
+              <tbody>
+                <tr><td><kbd>Space</kbd></td><td>Play / pause</td><td><kbd>K</kbd></td><td>Correct</td></tr>
+                <tr><td><kbd>,</kbd> <kbd>.</kbd></td><td>Frame (Shift: second)</td><td><kbd>S</kbd> / <kbd>Shift</kbd>+<kbd>S</kbd></td><td>Split / at line</td></tr>
+                <tr><td><kbd>←</kbd> <kbd>→</kbd></td><td>2 seconds</td><td><kbd>J</kbd></td><td>Join</td></tr>
+                <tr><td><kbd>N</kbd> / <kbd>Shift</kbd>+<kbd>N</kbd></td><td>Next / previous to check</td><td><kbd>[</kbd> <kbd>]</kbd></td><td>Start / End at line</td></tr>
+                <tr><td><kbd>O</kbd>, hold picture</td><td>Hide notes</td><td><kbd>C</kbd></td><td>Align with chord</td></tr>
+                <tr><td>Shift+click, drag</td><td>Select several</td><td><kbd>Delete</kbd></td><td>Delete</td></tr>
+                <tr><td><kbd>Esc</kbd></td><td>Deselect / cancel</td><td><kbd>A</kbd> · <kbd>Ctrl</kbd>+<kbd>Z</kbd></td><td>Add note · Undo</td></tr>
+              </tbody>
+            </table>
+          </div>
         )}
       </div>
-      {editError && <p className="notice err">{editError}</p>}
-      {hint && !editError && <p className="notice">{hint}</p>}
-      <details className="howto">
-        <summary>How to read this</summary>
-        <ul className="compare-help">
-          <li>The picture is the video at the playhead. Your MIDI's notes are drawn on it as <b>outlines</b> that fall with the video's bars.</li>
-          <li><span className="good">Bar inside an outline</span>: the note is right. <span className="bad">Bar with no outline</span>: the MIDI missed it. <span className="bad">Empty outline</span>: the MIDI has a note the video doesn't.</li>
-          <li>Play it, drag the timeline under the picture, or step through the video with the buttons (or the <kbd>,</kbd> and <kbd>.</kbd> keys). <kbd>Space</kbd> plays and pauses, <kbd>←</kbd> <kbd>→</kbd> skip 2 seconds. Press and hold on the picture to see the video without the outlines while you hold; <kbd>O</kbd> hides them until pressed again.</li>
-          {doubtful.length > 0 && (
-            <li><span className="doubt">Dashed amber outline</span>: a note the detector was unsure of. The ◀ ▶ buttons (or <kbd>N</kbd> and <kbd>Shift</kbd>+<kbd>N</kbd>) go from one to the next; hover it to see why.</li>
-          )}
-          <li>Filled keys: what the MIDI plays at this moment. Dashed line: where the bars meet the keys.</li>
-          <li><b>To fix a note</b>, click its outline and use the buttons under the picture. To delete several at once, Shift+click them or drag a box across them. Splitting and moving an end work at the dashed line where the bars meet the keys: step the video until the place is on the line. To add a missed note, press <b>Add a missed note</b> and click its bar. Fixes change the MIDI file you download. Keys: <kbd>K</kbd> looks right, <kbd>Delete</kbd>, <kbd>S</kbd> split where you click, <kbd>J</kbd> join, <kbd>[</kbd> <kbd>]</kbd> start/end at the line, <kbd>C</kbd> align with chord, <kbd>A</kbd> add, <kbd>Ctrl</kbd>+<kbd>Z</kbd> undo.</li>
-        </ul>
-      </details>
     </section>
   );
 }

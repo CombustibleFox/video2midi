@@ -68,32 +68,35 @@ it in your browser. Videos stay on your computer.
    outlines that fall with the video's own bars. A bar inside an outline is a note the file got right; a bar with no outline is a missed note;
    an empty outline is an extra one. Keys the file plays at that moment are filled in.
    The timeline under the picture covers the whole piece (amber ticks are notes to
-   check): click or drag it to go anywhere. Step a frame at a time with the buttons or the
-   `,` and `.` keys. Press and hold on the picture to see the video without the outlines
+   check): click or drag it to go anywhere. Below it, one toolbar plays and steps the video
+   (a frame with the buttons or `,` and `.`, a second with `Shift`), steps through the notes
+   to check and holds the eye (show or hide the outlines) and `?` (a legend and every
+   shortcut). Press and hold on the picture to see the video without the outlines
    while you hold; `O` hides them until pressed again. Hover an outline to see its note;
    double-click it to go to the frame it starts in.
-   Notes the detector was unsure of get a dashed amber outline, and ◀ ▶ (or `N` and
-   `Shift+N`) step from one to the next; hovering one says why: found only by its key
+   Notes the detector was unsure of get a dashed amber outline, and the amber counter's
+   arrows (or `N` and `Shift+N`) step from one to the next; picking one says why: found only by its key
    lighting up or by its printed name, split or joined by the key's light, shorter than
    two frames, a faint bar, or a key that hardly lit up while it played. A short note, or
    one found by its printed name, is not flagged when its key lit up with it: grace notes
    are short but right. On the reference videos these few percent of the notes hold most
    of the mistakes (all of Avatar's flagged ones; Undertale, with none, gets 6 flags).
 
-   **Fixing notes.** Click an outline (◀ ▶ also pick the note they go to; Esc or a click
-   away from the notes lets go) and use the buttons under the picture, which stay put
-   (those that don't apply are greyed out): *Looks right* (`K`) clears the amber flag and goes on to the next note to check, *Delete*,
-   *✂ Split…* (`S`) then a click on the note splits it there (at the break in the bar
-   nearest the click, when the picture shows one), *Split at the line* splits it at the
-   dashed line where the bars meet the keys, *Join with next* (`J`) makes one note of it
-   and the next note of the same key, and *Start at the line* / *End at the line* (`[` / `]`) move an
-   end to that line, so step the video until the place is on it. *Align with chord* (`C`)
-   starts the note with the chord it is struck with (the start most notes of other keys
-   within 0.15 s share) and ends it with them if they end near it; hovering the button
-   shows where. To delete several notes at once, Shift+click them or drag a box across
-   them, then press *Delete*: one Undo brings them all back. *Add a missed note* (`A`)
-   then a click on a bar with no outline adds it: its key, hand and length are read from
-   the picture (best with the whole bar above the line). Times snap to the grid picked for
+   **Fixing notes.** Click an outline to pick it (Esc or a click away from the notes lets
+   go). The line under the edit toolbar names it, its hand, its times and length, and why
+   it was flagged. The toolbar's buttons never move (those that don't apply are greyed
+   out; hover one for its shortcut): *Correct* (`K`) clears the amber flag and goes on to
+   the next note to check. *Split* (`S`) then a click on the note splits it there (at the
+   break in the bar nearest the click, when the picture shows one); `Shift+S` splits it at
+   the dashed line where the bars meet the keys. *Join* (`J`) makes one note of it and the
+   next note of the same key. *Start* and *End* (`[` / `]`) move that end to the line, so
+   step the video until the place is on it. *Align* (`C`) starts the note with the chord it
+   is struck with (the start most notes of other keys within 0.15 s share) and ends it
+   with them if they end near it; hovering the button shows where. *Delete* removes it; to
+   delete several at once, Shift+click them or drag a box across them first, and one
+   Undo brings them all back. *Add note* (`A`) then a click on a bar with no outline adds
+   it: its key, hand and length are read from the picture (best with the whole bar above
+   the line). Times snap to the grid picked for
    the conversion. Every fix rewrites the MIDI file at once, downloads included, and
    *Undo* (`Ctrl+Z`) takes fixes back one at a time. *Adjust and convert again* starts
    over from the video and asks first, as it loses the fixes.

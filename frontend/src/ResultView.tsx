@@ -162,13 +162,13 @@ export default function ResultView({ jobId, themeId, onAdjust, onReset }: Props)
       {res.notes.length > 0 ? (
         <>
           <div className="transport">
-            {tab === "roll" && ( // on the Video tab they sit with the frame and fix buttons
+            {tab === "roll" && ( // on the Video tab these sit in the editor's own toolbar
               <>
                 <button className="primary play" onClick={toggle} aria-label={playing ? "Pause" : "Play"}>{playing ? "⏸ Pause" : "▶ Play"}</button>
                 <button onClick={() => seek(Math.max(0, first - 1))} aria-label="Back to the first note">⏮</button>
+                <span className="clock" aria-live="off">{fmtTime(time)} / {fmtTime(duration)}</span>
               </>
             )}
-            <span className="clock" aria-live="off">{fmtTime(time)} / {fmtTime(duration)}</span>
             <span className="spacer" />
             {tracks.length > 1 && tracks.map((t, i) => (
               <button key={i} type="button" className={"chip tchip" + (muted.has(i) ? "" : " on")} aria-pressed={!muted.has(i)}
