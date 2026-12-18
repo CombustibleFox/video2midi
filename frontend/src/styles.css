@@ -313,7 +313,11 @@ input.note-input { width: 64px; padding: 5px 8px; }
 kbd { font: 600 12px var(--font); padding: 1px 5px; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; background: var(--field-bg); }
 .compare-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 8px; }
 .compare-tools .spacer { flex: 1; }
-.compare-tools .clock { min-width: 150px; text-align: center; }
+.compare-tools .clock { width: 22ch; text-align: center; white-space: nowrap; position: relative; }
+.compare-tools .clock .loading { position: absolute; right: 0; top: 50%; width: 6px; height: 6px; margin-top: -3px; border-radius: 50%; background: var(--muted); opacity: 0; transition: opacity .15s; }
+.compare-tools .clock .loading.on { opacity: .8; }
+.compare-tools .doubt-text { display: inline-block; width: 21ch; text-align: center; white-space: nowrap; }
+.transport .clock { display: inline-block; min-width: 15ch; white-space: nowrap; }
 .compare-tools .doubt-nav { display: inline-flex; align-items: center; gap: 6px; color: #c98400; font-weight: 600; }
 .compare-help .doubt { color: #c98400; font-weight: 600; }
 .compare-tools .doubt-nav.done { color: var(--ok); }

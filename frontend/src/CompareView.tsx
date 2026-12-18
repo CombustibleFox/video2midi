@@ -50,6 +50,9 @@ export default function CompareView({ jobId, res, time, duration, playing, color
   const [failed, setFailed] = useState<string | null>(null);
   const [sel, setSel] = useState<number | null>(null); // the note being fixed (index into res.notes)
   const [adding, setAdding] = useState(false); // the next click on a bar adds it as a note
+  const [cutting, setCutting] = useState(false); // the next click on the picked note splits it there
+  const [cutY, setCutY] = useState<number | null>(null); // where it would split, in picture rows
+  useEffect(() => { setCutting(false); setCutY(null); }, [sel]);
   const [busy, setBusy] = useState(false);
   const [editError, setEditError] = useState<string | null>(null);
   const [hint, setHint] = useState<string | null>(null);
@@ -232,6 +235,53 @@ export default function CompareView({ jobId, res, time, duration, playing, color
     if (atKeys) setHint("This bar had already reached the keys, so its start is a guess: step back to where its bottom is on the dashed line and press Start at the line.");
   };
 
+  // splitting where the picture is clicked: at the break in the bar nearest the click, if it shows one
+  const toSvg = (clientX: number, clientY: number) => {
+    const svg = svgRef.current;
+    return svg ? new DOMPoint(clientX, clientY).matrixTransform(svg.getScreenCTM()!.inverse()) : null;
+  };
+  const selBar = () => (sel === null ? undefined : bars.find((x) => x.i === sel));
+  const breakNear = async (y: number): Promise<number> => {
+    const bar = selBar();
+    const data = await pixels();
+    const key = selected ? byPitch.get(selected.pitch) : undefined;
+    if (!bar || !data || !key) return y;
+    const sx = data.width / W, sy = data.height / (y1 - y0);
+    const cols = [0.3, 0.5, 0.7].map((f) => Math.min(data.width - 1, Math.round((key.x0 + (key.x1 - key.x0) * f) * sx)));
+    const rgb = (row: number, x: number) => {
+      const o = (Math.min(data.height - 1, Math.max(0, row)) * data.width + x) * 4;
+      return [data.data[o], data.data[o + 1], data.data[o + 2]];
+    };
+    // the bar's colour: the middle value of each channel down the bar
+    const r0 = Math.round((bar.top - y0) * sy), r1 = Math.round((bar.bottom - y0) * sy);
+    const samples: number[][] = [];
+    for (let r = r0; r < r1; r += Math.max(1, Math.floor((r1 - r0) / 40))) samples.push(rgb(r, cols[1]));
+    if (samples.length < 3) return y;
+    const med = [0, 1, 2].map((j) => samples.map((c) => c[j]).sort((a, b) => a - b)[samples.length >> 1]);
+    const off = (row: number) => Math.min(...cols.map((x) => rgb(row, x).reduce((t, v2, j) => t + Math.abs(v2 - med[j]), 0)));
+    const reach = Math.max(3, Math.round(0.015 * data.height));
+    const at = Math.round((y - y0) * sy);
+    let best = at, most = 0;
+    for (let r = Math.max(r0 + 1, at - reach); r <= Math.min(r1 - 2, at + reach); r++) {
+      const d = off(r);
+      if (d > most) { most = d; best = r; }
+    }
+    if (most < 120) return y; // no break there: where it was clicked
+    let top = best;
+    while (top - 1 > r0 && off(top - 1) > most / 2) top--;
+    return y0 + top / sy; // the top of the break: where the later note's bar starts
+  };
+  const cutAt = async (clientX: number, clientY: number) => {
+    const pt = toSvg(clientX, clientY);
+    const bar = selBar();
+    if (!pt || !bar || sel === null || v <= 0) return;
+    if (pt.y < bar.top || pt.y > bar.bottom) return setEditError("Click on the picked note, where it should split.");
+    const y = await breakNear(pt.y);
+    setCutting(false);
+    setCutY(null);
+    await edit({ op: "split", index: sel, at: tf + (view.hit - y) / v });
+  };
+
   // frame/second steps; , and . step a frame like most video players
   const step = (frames: number) => {
     const m = Math.min(lastFrame, Math.max(0, want + frames));
@@ -250,11 +300,11 @@ export default function CompareView({ jobId, res, time, duration, playing, color
       else if (k === "o" || k === "O") setOutlines((x) => !x);
       else if ((k === "n" || k === "N") && doubtful.length) jump(k === "n" ? 1 : -1);
       else if (k === "a" || k === "A") setAdding((x) => !x);
-      else if (k === "Escape") { setSel(null); setAdding(false); }
+      else if (k === "Escape") { if (cutting) setCutting(false); else { setSel(null); setAdding(false); } }
       else if (!selected) return;
       else if (k === "Delete" || k === "Backspace") fix("delete");
       else if (k === "k" || k === "K" || k === "Enter") fix("ok");
-      else if ((k === "s" || k === "S") && inside) fix("split");
+      else if (k === "s" || k === "S") { setCutting((x) => !x); setCutY(null); }
       else if (k === "j" || k === "J") fix("join");
       else if (k === "[") fix("start");
       else if (k === "]") fix("end");
@@ -292,10 +342,12 @@ export default function CompareView({ jobId, res, time, duration, playing, color
 
   return (
     <section className="compare" aria-label="Your MIDI over the video">
-      <div className={"compare-view" + (playing ? " playing" : "") + (adding ? " adding" : "")}>
+      <div className={"compare-view" + (playing ? " playing" : "") + (adding || cutting ? " adding" : "")}>
         <svg ref={svgRef} viewBox={`0 ${y0} ${W} ${y1 - y0}`} style={{ aspectRatio: `${W} / ${y1 - y0}` }} role="img"
           aria-label={`Frame ${n} of the video with ${bars.length} MIDI notes drawn over it`}
-          onClick={(e) => { if (adding) addAt(e.clientX, e.clientY); }}>
+          onClick={(e) => { if (adding) addAt(e.clientX, e.clientY); else if (cutting) cutAt(e.clientX, e.clientY); }}
+          onMouseMove={(e) => { if (cutting) setCutY(toSvg(e.clientX, e.clientY)?.y ?? null); }}
+          onMouseLeave={() => setCutY(null)}>
           <rect x={0} y={y0} width={W} height={y1 - y0} fill="#000" />
           {shown && <image href={shown.src} x={0} y={y0} width={W} height={y1 - y0} preserveAspectRatio="none" />}
           {outlines && (
@@ -307,7 +359,7 @@ export default function CompareView({ jobId, res, time, duration, playing, color
               })}
               {bars.map(({ note, i, x, w, top, bottom }) => (
                 <g key={i} className={"mnote" + (i === sel ? " sel" : "")}
-                  onClick={(e) => { if (adding) return; e.stopPropagation(); setSel(i); setEditError(null); }}
+                  onClick={(e) => { if (adding || cutting) return; e.stopPropagation(); setSel(i); setEditError(null); }}
                   onDoubleClick={() => onSeek(note.start + 1e-4)}>
                   <title>{tip(note)}</title>
                   <rect x={x} y={top} width={w} height={bottom - top} fill="transparent" stroke="#000" strokeWidth={5} opacity={0.6} vectorEffect="non-scaling-stroke" />
@@ -317,6 +369,9 @@ export default function CompareView({ jobId, res, time, duration, playing, color
                   ) : null}
                   {i === sel && (
                     <rect x={x - 6} y={top - 6} width={w + 12} height={bottom - top + 12} fill="transparent" stroke="#fff" strokeWidth={3} vectorEffect="non-scaling-stroke" />
+                  )}
+                  {i === sel && cutting && cutY !== null && cutY > top && cutY < bottom && (
+                    <line x1={x - 14} x2={x + w + 14} y1={cutY} y2={cutY} stroke="#ff3b3b" strokeWidth={3} vectorEffect="non-scaling-stroke" />
                   )}
                 </g>
               ))}
@@ -332,7 +387,7 @@ export default function CompareView({ jobId, res, time, duration, playing, color
         <button type="button" onClick={() => step(-Math.round(fps))} title="One second back">−1 s</button>
         <button type="button" onClick={() => step(-1)} title="One frame back (,)">◀ Frame</button>
         <span className="clock" aria-live="polite">
-          {fmtTime(Math.max(0, tf))} · frame {n}{loading && <span className="muted"> · loading…</span>}
+          {fmtTime(Math.max(0, tf))} · frame {n}<span className={"loading" + (loading ? " on" : "")} title="Loading the frame" aria-hidden />
         </span>
         <button type="button" onClick={() => step(1)} title="One frame on (.)">Frame ▶</button>
         <button type="button" onClick={() => step(Math.round(fps))} title="One second on">+1 s</button>
@@ -340,7 +395,7 @@ export default function CompareView({ jobId, res, time, duration, playing, color
         {doubtful.length > 0 ? (
           <span className="doubt-nav" title="Notes the detector was unsure of, drawn dashed in amber (N / Shift+N)">
             <button type="button" onClick={() => jump(-1)}>◀</button>
-            <span>
+            <span className="doubt-text">
               {atDoubt >= 0 ? `Note to check ${atDoubt + 1} of ${doubtful.length}` : `${doubtful.length} notes to check`}
             </span>
             <button type="button" onClick={() => jump(1)}>▶</button>
@@ -354,7 +409,13 @@ export default function CompareView({ jobId, res, time, duration, playing, color
       </div>
 
       <div className="fixbar" aria-live="polite">
-        {adding ? (
+        {cutting && selected ? (
+          <>
+            <span className="what">Click on the picked note where it should split. It splits at the break in the bar nearest your click, if the picture shows one.</span>
+            <span className="spacer" />
+            <button type="button" onClick={() => { setCutting(false); setCutY(null); }}>Cancel</button>
+          </>
+        ) : adding ? (
           <>
             <span className="what">Click a bar the MIDI missed (one with no outline). Its start and end are read from the picture, best with the whole bar above the dashed line; adjust them after if they are off.</span>
             <span className="spacer" />
@@ -370,8 +431,10 @@ export default function CompareView({ jobId, res, time, duration, playing, color
               <button type="button" disabled={busy} onClick={() => fix("ok")} title="The note is right as it is (K)">✓ Looks right</button>
             ) : null}
             <button type="button" disabled={busy} onClick={() => fix("delete")} title="Remove this note (Delete)">Delete</button>
+            <button type="button" disabled={busy} onClick={() => { setCutting(true); setCutY(null); }}
+              title="Then click the note where it should split (S)">✂ Split…</button>
             <button type="button" disabled={busy || !inside} onClick={() => fix("split")}
-              title={inside ? "Two notes: the second struck at the dashed line (S)" : "Step the video until the break is at the dashed line"}>Split at the line</button>
+              title={inside ? "Two notes: the second struck at the dashed line" : "Step the video until the break is at the dashed line"}>Split at the line</button>
             <button type="button" disabled={busy} onClick={() => fix("join")} title="One note with the next note of this key (J)">Join with next</button>
             <button type="button" disabled={busy || tf >= selected.end - 0.02} onClick={() => fix("start")} title="Start the note at the dashed line ([)">Start at the line</button>
             <button type="button" disabled={busy || tf <= selected.start + 0.02} onClick={() => fix("end")} title="End the note at the dashed line (])">End at the line</button>
@@ -402,7 +465,7 @@ export default function CompareView({ jobId, res, time, duration, playing, color
             <li><span className="doubt">Dashed amber outline</span>: a note the detector was unsure of. The ◀ ▶ buttons (or <kbd>N</kbd> and <kbd>Shift</kbd>+<kbd>N</kbd>) go from one to the next; hover it to see why.</li>
           )}
           <li>Filled keys: what the MIDI plays at this moment. Dashed line: where the bars meet the keys.</li>
-          <li><b>To fix a note</b>, click its outline and use the buttons under the picture. Splitting and moving an end work at the dashed line where the bars meet the keys: step the video until the place is on the line. To add a missed note, press <b>Add a missed note</b> and click its bar. Fixes change the MIDI file you download. Keys: <kbd>K</kbd> looks right, <kbd>Delete</kbd>, <kbd>S</kbd> split, <kbd>J</kbd> join, <kbd>[</kbd> <kbd>]</kbd> start/end at the line, <kbd>A</kbd> add, <kbd>Ctrl</kbd>+<kbd>Z</kbd> undo.</li>
+          <li><b>To fix a note</b>, click its outline and use the buttons under the picture. Splitting and moving an end work at the dashed line where the bars meet the keys: step the video until the place is on the line. To add a missed note, press <b>Add a missed note</b> and click its bar. Fixes change the MIDI file you download. Keys: <kbd>K</kbd> looks right, <kbd>Delete</kbd>, <kbd>S</kbd> split where you click, <kbd>J</kbd> join, <kbd>[</kbd> <kbd>]</kbd> start/end at the line, <kbd>A</kbd> add, <kbd>Ctrl</kbd>+<kbd>Z</kbd> undo.</li>
         </ul>
       </details>
     </section>
