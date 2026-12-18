@@ -21,6 +21,8 @@ interface Props {
  * The video at the playhead with the MIDI file's notes drawn over it, falling with the video's
  * own bars, so a person can see where the two disagree.
  */
+const HOLD_MS = 300; // pressing the picture this long shows the video without the outlines
+
 /** The roll's background colour: the commonest colour above the keys. */
 function background(data: ImageData, rows: number): number[] {
   const counts = new Map<number, { n: number; sum: number[] }>();
@@ -50,6 +52,9 @@ export default function CompareView({ jobId, res, time, duration, playing, color
   const [failed, setFailed] = useState<string | null>(null);
   const [sel, setSel] = useState<number | null>(null); // the note being fixed (index into res.notes)
   const [adding, setAdding] = useState(false); // the next click on a bar adds it as a note
+  const [peek, setPeek] = useState(false); // held down on the picture: the video alone
+  const holdTimer = useRef(0);
+  const peeked = useRef(false); // the press that ends a peek is not a click
   const [cutting, setCutting] = useState(false); // the next click on the picked note splits it there
   const [cutY, setCutY] = useState<number | null>(null); // where it would split, in picture rows
   useEffect(() => { setCutting(false); setCutY(null); }, [sel]);
@@ -133,8 +138,8 @@ export default function CompareView({ jobId, res, time, duration, playing, color
 
   // fixes: each one goes to the server, which rewrites the MIDI file and says what is selected now
   const selected = sel !== null && sel < res.notes.length ? res.notes[sel] : null;
-  const edit = async (e: NoteEdit) => {
-    if (busy) return;
+  const edit = async (e: NoteEdit): Promise<Result | null> => {
+    if (busy) return null;
     setBusy(true);
     setEditError(null);
     setHint(null);
@@ -142,14 +147,27 @@ export default function CompareView({ jobId, res, time, duration, playing, color
       const r = await editNotes(jobId, e);
       onEdited(r);
       setSel(r.selected);
+      return r;
     } catch (err) {
       setEditError(err instanceof Error ? err.message : String(err));
+      return null;
     } finally {
       setBusy(false);
     }
   };
+  // "looks right": on to the next note to check (or back to the first one left, after the last)
+  const approve = async () => {
+    if (sel === null) return;
+    const next = (picked >= 0 ? doubtful[picked + 1] : undefined) ?? doubtful.find((d) => d.i !== sel);
+    const r = await edit({ op: "ok", index: sel });
+    if (!r || !next) return;
+    const j = r.notes.findIndex((x) => x.pitch === next.note.pitch && Math.abs(x.start - next.note.start) < 1e-3 && x.doubt?.length);
+    if (j < 0) return;
+    setSel(j);
+    onSeek(aim(next.note) + 1e-4);
+  };
   const inside = selected !== null && tf > selected.start + 0.02 && tf < selected.end - 0.02;
-  const fix = (op: "ok" | "delete" | "join" | "split" | "start" | "end") => {
+  const fix = (op: "delete" | "join" | "split" | "start" | "end") => {
     if (sel === null || !selected) return;
     if (op === "split") edit({ op, index: sel, at: tf });
     else if (op === "start") edit({ op: "set", index: sel, start: tf });
@@ -303,7 +321,7 @@ export default function CompareView({ jobId, res, time, duration, playing, color
       else if (k === "Escape") { if (cutting) setCutting(false); else { setSel(null); setAdding(false); } }
       else if (!selected) return;
       else if (k === "Delete" || k === "Backspace") fix("delete");
-      else if (k === "k" || k === "K" || k === "Enter") fix("ok");
+      else if (k === "k" || k === "K" || k === "Enter") { if (selected.doubt?.length) approve(); }
       else if (k === "s" || k === "S") { setCutting((x) => !x); setCutY(null); }
       else if (k === "j" || k === "J") fix("join");
       else if (k === "[") fix("start");
@@ -342,7 +360,18 @@ export default function CompareView({ jobId, res, time, duration, playing, color
 
   return (
     <section className="compare" aria-label="Your MIDI over the video">
-      <div className={"compare-view" + (playing ? " playing" : "") + (adding || cutting ? " adding" : "")}>
+      <div className={"compare-view" + (playing ? " playing" : "") + (adding || cutting ? " adding" : "") + (peek ? " peek" : "")}
+        onPointerDown={(e) => {
+          if (e.button !== 0) return;
+          peeked.current = false;
+          window.clearTimeout(holdTimer.current);
+          holdTimer.current = window.setTimeout(() => { peeked.current = true; setPeek(true); }, HOLD_MS);
+        }}
+        onPointerUp={() => { window.clearTimeout(holdTimer.current); setPeek(false); }}
+        onPointerLeave={() => { window.clearTimeout(holdTimer.current); setPeek(false); }}
+        onPointerCancel={() => { window.clearTimeout(holdTimer.current); setPeek(false); }}
+        onClickCapture={(e) => { if (peeked.current) { peeked.current = false; e.stopPropagation(); e.preventDefault(); } }}
+        onContextMenu={(e) => { if (peek || peeked.current) e.preventDefault(); }}>
         <svg ref={svgRef} viewBox={`0 ${y0} ${W} ${y1 - y0}`} style={{ aspectRatio: `${W} / ${y1 - y0}` }} role="img"
           aria-label={`Frame ${n} of the video with ${bars.length} MIDI notes drawn over it`}
           onClick={(e) => { if (adding) addAt(e.clientX, e.clientY); else if (cutting) cutAt(e.clientX, e.clientY); }}
@@ -350,7 +379,7 @@ export default function CompareView({ jobId, res, time, duration, playing, color
           onMouseLeave={() => setCutY(null)}>
           <rect x={0} y={y0} width={W} height={y1 - y0} fill="#000" />
           {shown && <image href={shown.src} x={0} y={y0} width={W} height={y1 - y0} preserveAspectRatio="none" />}
-          {outlines && (
+          {outlines && !peek && (
             <g>
               {held.map(({ note, i }) => {
                 const k = byPitch.get(note.pitch)!;
@@ -379,6 +408,7 @@ export default function CompareView({ jobId, res, time, duration, playing, color
             </g>
           )}
         </svg>
+        {peek && <span className="peek-label">Video only: let go to see your notes</span>}
         {failed && <p className="notice err compare-failed">{failed}</p>}
       </div>
 
@@ -428,7 +458,7 @@ export default function CompareView({ jobId, res, time, duration, playing, color
               {selected.doubt?.length ? <span className="doubt"> · {why(selected)}</span> : null}
             </span>
             {selected.doubt?.length ? (
-              <button type="button" disabled={busy} onClick={() => fix("ok")} title="The note is right as it is (K)">✓ Looks right</button>
+              <button type="button" disabled={busy} onClick={approve} title="The note is right as it is; go on to the next one to check (K)">✓ Looks right</button>
             ) : null}
             <button type="button" disabled={busy} onClick={() => fix("delete")} title="Remove this note (Delete)">Delete</button>
             <button type="button" disabled={busy} onClick={() => { setCutting(true); setCutY(null); }}
@@ -460,7 +490,7 @@ export default function CompareView({ jobId, res, time, duration, playing, color
         <ul className="compare-help">
           <li>The picture is the video at the playhead. Your MIDI's notes are drawn on it as <b>outlines</b> that fall with the video's bars.</li>
           <li><span className="good">Bar inside an outline</span>: the note is right. <span className="bad">Bar with no outline</span>: the MIDI missed it. <span className="bad">Empty outline</span>: the MIDI has a note the video doesn't.</li>
-          <li>Play it, drag the timeline under the picture, or step through the video with the buttons (or the <kbd>,</kbd> and <kbd>.</kbd> keys). <kbd>Space</kbd> plays and pauses, <kbd>←</kbd> <kbd>→</kbd> skip 2 seconds. <kbd>O</kbd> hides the outlines to see the video underneath.</li>
+          <li>Play it, drag the timeline under the picture, or step through the video with the buttons (or the <kbd>,</kbd> and <kbd>.</kbd> keys). <kbd>Space</kbd> plays and pauses, <kbd>←</kbd> <kbd>→</kbd> skip 2 seconds. Press and hold on the picture to see the video without the outlines while you hold; <kbd>O</kbd> hides them until pressed again.</li>
           {doubtful.length > 0 && (
             <li><span className="doubt">Dashed amber outline</span>: a note the detector was unsure of. The ◀ ▶ buttons (or <kbd>N</kbd> and <kbd>Shift</kbd>+<kbd>N</kbd>) go from one to the next; hover it to see why.</li>
           )}

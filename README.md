@@ -69,7 +69,8 @@ it in your browser. Videos stay on your computer.
    an empty outline is an extra one. Keys the file plays at that moment are filled in.
    The timeline under the picture covers the whole piece (amber ticks are notes to
    check): click or drag it to go anywhere. Step a frame at a time with the buttons or the
-   `,` and `.` keys; `O` hides the outlines. Hover an outline to see its note;
+   `,` and `.` keys. Press and hold on the picture to see the video without the outlines
+   while you hold; `O` hides them until pressed again. Hover an outline to see its note;
    double-click it to go to the frame it starts in.
    Notes the detector was unsure of get a dashed amber outline, and ◀ ▶ (or `N` and
    `Shift+N`) step from one to the next; hovering one says why: found only by its key
@@ -80,7 +81,7 @@ it in your browser. Videos stay on your computer.
    of the mistakes (all of Avatar's flagged ones; Undertale, with none, gets 6 flags).
 
    **Fixing notes.** Click an outline (◀ ▶ also pick the note they go to) and use the
-   buttons under the picture: *Looks right* (`K`) clears the amber flag, *Delete*,
+   buttons under the picture: *Looks right* (`K`) clears the amber flag and goes on to the next note to check, *Delete*,
    *✂ Split…* (`S`) then a click on the note splits it there (at the break in the bar
    nearest the click, when the picture shows one), *Split at the line* splits it at the
    dashed line where the bars meet the keys, *Join with next* (`J`) makes one note of it
