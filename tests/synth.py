@@ -43,6 +43,7 @@ class Scene:
 	speed: float = 0.3  # how fast the bars fall, in screen heights per second
 	falling: bool = True  # draw the falling bars at all
 	labels: bool = False  # note names printed near the bottom of every bar
+	key_letters: bool = False  # note names printed near the bottom of every white key
 	notes: list[tuple[int, float, float, int]] = field(default_factory=list)  # pitch, start, end, track
 
 
@@ -138,6 +139,17 @@ def render(scene: Scene, path: str) -> None:
 			cv2.rectangle(img, (int(x0), top), (int(x1), bottom), color, -1)
 			if scene.separators:
 				cv2.line(img, (int(x0), top), (int(x0), bottom), (150, 150, 150), 1)
+			if scene.key_letters:
+				size = (x1 - x0) / 22
+				cv2.putText(
+					img,
+					'CDEFGAB'[(0, 2, 4, 5, 7, 9, 11).index(p % 12)],
+					(int(x0 + 0.25 * (x1 - x0)), bottom - 4),
+					cv2.FONT_HERSHEY_SIMPLEX,
+					size,
+					(60, 60, 60),
+					max(1, int(round(2 * size))),
+				)
 		for p, (x0, x1, black) in keys.items():
 			if not black:
 				continue

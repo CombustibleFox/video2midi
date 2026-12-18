@@ -26,6 +26,7 @@ from video2midi.notes import (
 	_key_lights,
 	_Lit,
 	_lit_short,
+	_name_starts,
 	_named_short,
 	_rejoin_lit,
 	_seams,
@@ -160,6 +161,58 @@ def test_repeats_and_short_notes_under_their_names() -> None:
 	bars = _bars_of(data, 'ds5')
 	assert len(bars) == 2
 	assert 15 <= bars[1][1] - bars[1][0] <= 30  # 0.06 to 0.12 s
+
+
+def test_names_at_the_bottom_of_every_bar_mark_where_notes_start() -> None:
+	# Keys' rows as detect() sees them, in a video that prints each note's name at the bottom of
+	# its bar (as tall as `rows`): letters there, and on a dark bar the name dims it.
+	n, rows = 4000, 20
+	black = [False, True, False, False, True, False, False]
+	level = np.zeros((len(black), n), np.float32)
+	letters = np.zeros((len(black), n), bool)
+	pieces: list[list[tuple[int, int, bool]]] = [[] for _ in black]
+
+	def bar(k: int, a: int, b: int, piece: bool = True) -> None:
+		level[k, a:b] = 1.0
+		letters[k, a : a + rows // 2] = True
+		if piece:
+			pieces[k].append((a, b, False))
+
+	for i in range(40):  # plain named bars, so the video is seen to name its notes
+		bar(0, 60 + 90 * i, 120 + 90 * i)
+	# key 2: a note struck again with no gap to see, its name over where the bars meet
+	bar(2, 100, 160, piece=False)
+	bar(2, 160, 230, piece=False)
+	pieces[2].append((100, 230, False))
+	# key 3: a dark bar whose name dims its bottom: only the rows above the name count as bar
+	bar(3, 400, 470, piece=False)
+	level[3, 400:412] = 0.5
+	pieces[3].append((412, 470, False))
+	# key 5: the next note's name dims a dark bar where it starts, so the two were joined
+	bar(5, 600, 660, piece=False)
+	bar(5, 660, 720, piece=False)
+	level[5, 660:668] = 0.4
+	pieces[5].append((600, 720, False))
+	# key 4 (black) starts a note; its name, wider than its bar, shows faintly on key 3 beside it
+	bar(4, 900, 960)
+	level[3, 900:910] = 0.35
+	pieces[3].append((900, 910, False))
+
+	keyed = [(level[k], None, pieces[k], letters[k]) for k in range(len(black))]
+	states = np.zeros((n, len(black)), bool)
+	keep: set[tuple[int, int]] = set()
+	info: dict = {}
+	assert _name_starts(keyed, states, rows, 4, info, keep, black)
+	assert pieces[2] == [(100, 160, False), (160, 230, True)], info
+	assert pieces[3] == [(400, 470, False)], info  # moved down to its bottom; the sliver gone
+	assert [a for a, _, _ in pieces[5]] == [600, 660], info
+	assert (2, 160) in keep and (5, 660) in keep  # the key lights may not join them again
+	assert len(pieces[0]) == 40
+	# where bars do not start with names, nothing changes
+	other = [[(60 + 90 * i, 120 + 90 * i, False)] for i in range(3)]
+	quiet = [(level[0], None, other[i], np.zeros(n, bool)) for i in range(3)]
+	assert not _name_starts(quiet, states, rows, 4, {}, set(), [False] * 3)
+	assert [p for _, _, p, _ in quiet] == other
 
 
 def test_video_without_falling_bars_is_refused(tmp_path) -> None:

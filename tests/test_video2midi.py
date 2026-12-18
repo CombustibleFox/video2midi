@@ -4,6 +4,7 @@ import os
 import sys
 from dataclasses import replace
 
+import cv2
 import numpy as np
 import pytest
 
@@ -14,7 +15,7 @@ from synth import Scene, layout, random_notes, render
 
 from video2midi import Options, Settings, convert
 from video2midi.cli import main, parse_time
-from video2midi.keyboard import note_name, parse_note
+from video2midi.keyboard import find_keyboard, note_name, parse_note
 from video2midi.midi import read_midi, write_midi
 from video2midi.notes import Note
 
@@ -178,6 +179,19 @@ def test_cli(tmp_path, capsys) -> None:
 	assert os.path.exists(tmp_path / 'clip.mid')
 	assert os.path.exists(tmp_path / 'dbg' / 'keyboard.png')
 	assert '10 notes' in capsys.readouterr().out
+
+
+def test_note_names_printed_on_the_white_keys_are_not_a_keyboard(tmp_path) -> None:
+	# Some tutorials print each white key's name near its bottom: dark marks in a row along the
+	# white keys, which look like a long keyboard of tiny keys, unless no keyboard may have more
+	# keys than MIDI has notes.
+	video = str(tmp_path / 'letters.mp4')
+	render(Scene(width=1280, height=720, duration=0.2, key_letters=True, falling=False), video)
+	ok, frame = cv2.VideoCapture(video).read()
+	assert ok
+	kb = find_keyboard(frame)
+	assert len(kb.keys) == 88
+	assert kb.keys[0].note == 21
 
 
 def test_no_keyboard(tmp_path) -> None:

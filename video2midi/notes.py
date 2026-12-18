@@ -476,6 +476,10 @@ def detect(roll: Roll, kb: Keyboard, settings: Settings, info: dict | None = Non
 			dark_cuts |= {(k, a) for a, _, _ in pieces if a not in starts}
 		keyed.append((level, named, pieces, letters))
 		rescued.append((by_name, lit))
+	name_cuts: set[tuple[int, int]] = set()  # (key, row) where a bar was cut at a name
+	named_video = bool(letter_rows) and _name_starts(
+		keyed, states, letter_rows, min_rows, info, name_cuts, [key.black for key in kb.keys]
+	)
 	cuts = [{a for a, _, _ in pieces} for _, _, pieces, _ in keyed]  # bar starts before any rejoining
 	if lights is not None:
 		_rejoin_lit(
@@ -485,8 +489,10 @@ def detect(roll: Roll, kb: Keyboard, settings: Settings, info: dict | None = Non
 			info,
 			[letters for *_, letters in keyed],
 			letter_rows,
-			dark_cuts,
+			dark_cuts | name_cuts,
 		)
+	if named_video:  # a cut where the key went dark that a name confirms is no doubt
+		dark_cuts = {(k, a) for k, a in dark_cuts if not keyed[k][3][a : a + letter_rows // 2].any()}
 	for k, key in enumerate(kb.keys):
 		own = owns[k]
 		level, named, pieces, _ = keyed[k]
@@ -786,6 +792,128 @@ def _rejoin_lit(
 				merged.append(list(pieces[k][i]))
 		pieces[k][:] = [(a, b, joined) for a, b, joined in merged]
 	info['rejoined'] = sum(len(v) for v in joins.values())
+
+
+NAMES_AT_STARTS = 0.75  # share of the names found that sit where a bar starts, from which every name marks a start
+NAMED_BARS = 0.5  # and the share of the bars that must start with a name: a video that names its notes
+
+
+def _names(letters: np.ndarray, level: np.ndarray, rows: int) -> list[tuple[int, int]]:
+	"""Rows (first, end) of the names printed on a key's bars: runs of uneven rows (`letters`,
+	see _uneven) about as tall as a name (`rows`), over something lit (`level`)."""
+	close = 3
+	run = letters.astype(np.uint8)
+	run = cv2.morphologyEx(run[:, None], cv2.MORPH_CLOSE, np.ones((2 * close + 1, 1), np.uint8))[:, 0] > 0
+	edges = np.flatnonzero(np.diff(np.concatenate(([0], run.astype(np.int8), [0]))))
+	return [
+		(int(a), int(b))
+		for a, b in zip(edges[::2], edges[1::2])
+		if max(3, rows // 5) <= b - a <= 1.5 * rows and level[a:b].mean() >= NAMED_LEVEL
+	]
+
+
+def _name_starts(
+	keyed: list,
+	states: np.ndarray,
+	rows: int,
+	shortest: int,
+	info: dict,
+	keep: set[tuple[int, int]],
+	black: list[bool],
+) -> bool:
+	"""In videos that print each note's name at the bottom of its bar, a name marks where a
+	note starts, even where the bars of a note struck again meet with no gap to see (a name
+	wider than the bar hides even their rounded corners), and even where the name's letters dim
+	a dark bar so much that its bottom does not count as bar. So, once most of the names found
+	sit where a bar starts (NAMES_AT_STARTS) and most bars start with one (NAMED_BARS), bars are cut at the names inside them, and a bar
+	that starts on a name is moved down to the bottom of it. `keyed`: per key (level, named,
+	pieces, letters), changed in place; cuts are added to `keep`, so they stay apart. A black
+	key's name is wider than its bar: the faint sliver of it on a white key beside it is no note
+	(`black`: which keys are black). Returns whether the video names its notes so."""
+	near = 4
+	found = []  # key, name rows, where it is
+	for k, (level, _, pieces, letters) in enumerate(keyed):
+		for a, b in _names(letters, level, rows):
+			where = 'other'
+			for x, y, _ in pieces:
+				if a - near <= x <= b + near:
+					where = 'start'
+					break
+				if x < a - near and y > a:
+					where = 'inside'
+			found.append((k, a, b, where))
+	start = sum(w == 'start' for *_, w in found)
+	inside = sum(w == 'inside' for *_, w in found)
+	bars = sum(len(pieces) for _, _, pieces, _ in keyed)
+	info['names'] = f'{start} at starts of {bars} bars, {inside} inside bars'
+	if start < 30 or start < NAMES_AT_STARTS * (start + inside) or start < NAMED_BARS * bars:
+		return False
+	moved = cut = 0
+	for k, a, _, where in found:
+		if where != 'inside':
+			continue
+		pieces = keyed[k][2]
+		for i, (x, y, joined) in enumerate(pieces):
+			if x < a - near and y > a:
+				if a - x >= shortest and y - a >= shortest:
+					pieces[i : i + 1] = [(x, a, joined), (a, y, True)]
+					keep.add((k, a))
+					cut += 1
+				break
+	# where the next note's name dims a dark bar, it was joined to the bar before (a name can dim
+	# a bar, see _segments): a dip after a stretch of plain bar, with letters just after it
+	for k, (level, _, pieces, letters) in enumerate(keyed):
+		i = 0
+		while i < len(pieces):
+			x, y, joined = pieces[i]
+			solid = (level >= 0.75) & ~letters
+			for r in range(x + shortest + 2, y - shortest):
+				if level[r] >= 0.5 or level[r - 1] < 0.5:
+					continue
+				at = r - 1 if level[r - 1] < 0.75 else r  # the dip's slope
+				if solid[at - 3 : at].all() and letters[at : at + rows // 2].any() and (k, at) not in keep:
+					pieces[i : i + 1] = [(x, at, joined), (at, y, True)]
+					keep.add((k, at))
+					cut += 1
+					break
+			i += 1
+	# a bar whose name dims its bottom starts below the name: follow the lit rows under its
+	# start down to the background, if there are letters among them
+	for k, (level, _, pieces, letters) in enumerate(keyed):
+		for i, (x, y, joined) in enumerate(pieces):
+			floor = pieces[i - 1][1] if i else 0
+			bottom = x
+			while bottom > max(floor, x - rows) and level[bottom - 1] >= BACKGROUND:
+				bottom -= 1
+			# no taller than a name, ending on the background (not a glow under a bright bar), and lettered
+			if (
+				x - bottom >= 2
+				and bottom > max(floor, x - rows)
+				and level[bottom - 1] < BACKGROUND
+				and letters[bottom:x].any()
+				and np.median(level[bottom:x]) >= NAMED_LEVEL
+			):
+				pieces[i] = (bottom, y, joined)
+				states[bottom:x, k] = True
+				moved += 1
+	dropped = 0
+	for k, (level, _, pieces, _) in enumerate(keyed):
+		if black[k]:
+			continue
+		sides = [j for j in (k - 1, k + 1) if 0 <= j < len(keyed) and black[j]]
+		keep_ = []
+		for x, y, joined in pieces:
+			if (
+				y - x <= rows
+				and np.median(level[x:y]) < 0.5
+				and any(x - rows <= a <= x + near for j in sides for a, _, _ in keyed[j][2])
+			):
+				dropped += 1
+				continue
+			keep_.append((x, y, joined))
+		pieces[:] = keep_
+	info['names'] += f'; {cut} bars cut at a name, {moved} starts moved to their name, {dropped} slivers of names dropped'
+	return True
 
 
 def _lit_short(

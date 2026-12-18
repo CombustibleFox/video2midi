@@ -29,6 +29,9 @@ WHITE_STEPS = (0, 2, 4, 5, 7, 9, 11)  # semitones of C D E F G A B above C
 BLACK_POS = {1: 0.875, 3: 2.042, 6: 3.792, 8: 4.958, 10: 6.125}
 
 
+MOST_KEYS = 128  # no keyboard has more keys than MIDI has notes (a grand piano has 88)
+
+
 def note_name(note: int) -> str:
 	return f'{NOTE_NAMES[note % 12]}{note // 12 - 1}'
 
@@ -410,6 +413,9 @@ def _keyboard_at(gray: np.ndarray, top: int, black_bottom: int, bw: float) -> Ke
 			keys.append(Key(semi, True, int(round(xc - black_w / 2)), int(round(xc + black_w / 2))))
 	if len(keys) < 8:
 		msg = 'no keyboard found: too few keys'
+		raise KeyboardNotFoundError(msg)
+	if len(keys) > MOST_KEYS:  # e.g. the row of note names printed on the white keys
+		msg = 'no keyboard found: more keys than any piano has'
 		raise KeyboardNotFoundError(msg)
 
 	# octave: the C nearest the middle is C4, unless the whole of a standard keyboard shows

@@ -154,7 +154,9 @@ bars closely, they help tell repeated notes apart (step 6).
    median, which erases falling notes, glow and particles; single frames are tried too.
    The row band with many narrow, evenly sized dark runs is the black keys; the bright
    band under it is the white keys. A keyboard is only accepted where the frames it is
-   seen in really look like it, so a long intro or title card does not fool it. Filmed
+   seen in really look like it, so a long intro or title card does not fool it, and never
+   one with more keys than MIDI has notes (the row of note names some tutorials print along
+   the white keys looks like a keyboard of hundreds of tiny keys). Filmed
    keyboards (hands, reflections, a slight blur) are found the same way.
 2. **Map the keys.** A regular grid of white keys is fitted to the separator lines
    between them (or to the black keys when there are no lines). The gaps with no black
@@ -189,7 +191,11 @@ bars closely, they help tell repeated notes apart (step 6).
    rounded corners meet. Most renderers also let a key go dark, if only for a frame, before
    it is struck again: if a video's key lights agree with its bars (90% of the time, away
    from the bars' ends), a bar whose key goes dark in the middle is cut at the dimmest rows
-   there. Very short notes hidden under their names are still found. Things
+   there. Very short notes hidden under their names are still found. Some tutorials print
+   every note's name at the bottom of its bar; once most bars start with a name, a name is
+   taken as the start of a note: a bar is cut where a name sits inside it (a note struck
+   again with no gap to see, the name hiding even the bars' rounded corners), and a note
+   starts at the bottom of its name where the letters dim a dark bar. Things
    that fade in rather than arrive with a sharp edge, and bursts where dozens of keys
    start at once (a scene change or flash), are dropped. Chord notes that start within a
    couple of pixels of each other start together.
