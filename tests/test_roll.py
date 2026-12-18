@@ -198,6 +198,19 @@ def test_names_at_the_bottom_of_every_bar_mark_where_notes_start() -> None:
 	level[3, 900:910] = 0.35
 	pieces[3].append((900, 910, False))
 
+	# key 6: the same, the dip sloping over a few rows and the name's letters seen only near its
+	# top, where the bar was also cut at the name's outline: one note from the dip on
+	level[6, 1150:1350] = 0.88
+	level[6, 1253:1257] = (0.65, 0.51, 0.39, 0.4)
+	level[6, 1257:1268] = 0.55
+	letters[6, 1260:1262] = True
+	pieces[6] += [(1150, 1262, False), (1266, 1350, False)]
+	# key 1: a name dimming a dark bar's bottom, seen as letters only in the bar's first row
+	level[1, 1488:1500] = 0.5
+	level[1, 1500:1560] = 1.0
+	letters[1, 1500] = True
+	pieces[1].append((1500, 1560, False))
+
 	keyed = [(level[k], None, pieces[k], letters[k]) for k in range(len(black))]
 	states = np.zeros((n, len(black)), bool)
 	keep: set[tuple[int, int]] = set()
@@ -206,6 +219,8 @@ def test_names_at_the_bottom_of_every_bar_mark_where_notes_start() -> None:
 	assert pieces[2] == [(100, 160, False), (160, 230, True)], info
 	assert pieces[3] == [(400, 470, False)], info  # moved down to its bottom; the sliver gone
 	assert [a for a, _, _ in pieces[5]] == [600, 660], info
+	assert pieces[6] == [(1150, 1253, False), (1253, 1350, True)], info
+	assert pieces[1] == [(1488, 1560, False)], info
 	assert (2, 160) in keep and (5, 660) in keep  # the key lights may not join them again
 	assert len(pieces[0]) == 40
 	# where bars do not start with names, nothing changes

@@ -849,15 +849,24 @@ def _name_starts(
 	if start < 30 or start < NAMES_AT_STARTS * (start + inside) or start < NAMED_BARS * bars:
 		return False
 	moved = cut = 0
+
+	def split(k: int, pieces: list, i: int, at: int) -> None:
+		"""Cut bar i of key k where a note starts. Where the bar ended inside that note's name
+		(cut again at the name's outline, see _seams), the bar after it is the same note."""
+		x, y, joined = pieces[i]
+		pieces[i : i + 1] = [(x, at, joined), (at, y, True)]
+		keep.add((k, at))
+		if i + 2 < len(pieces) and pieces[i + 2][0] - y <= 2 * near and y - at < 0.6 * rows:
+			pieces[i + 1 : i + 3] = [(at, pieces[i + 2][1], True)]
+
 	for k, a, _, where in found:
 		if where != 'inside':
 			continue
 		pieces = keyed[k][2]
-		for i, (x, y, joined) in enumerate(pieces):
+		for i, (x, y, _) in enumerate(pieces):
 			if x < a - near and y > a:
 				if a - x >= shortest and y - a >= shortest:
-					pieces[i : i + 1] = [(x, a, joined), (a, y, True)]
-					keep.add((k, a))
+					split(k, pieces, i, a)
 					cut += 1
 				break
 	# where the next note's name dims a dark bar, it was joined to the bar before (a name can dim
@@ -870,10 +879,11 @@ def _name_starts(
 			for r in range(x + shortest + 2, y - shortest):
 				if level[r] >= 0.5 or level[r - 1] < 0.5:
 					continue
-				at = r - 1 if level[r - 1] < 0.75 else r  # the dip's slope
-				if solid[at - 3 : at].all() and letters[at : at + rows // 2].any() and (k, at) not in keep:
-					pieces[i : i + 1] = [(x, at, joined), (at, y, True)]
-					keep.add((k, at))
+				at = r
+				while at > r - 4 and level[at - 1] < 0.75:  # the dip's slope
+					at -= 1
+				if solid[at - 3 : at].all() and letters[at : at + 3 * rows // 4].any() and (k, at) not in keep:
+					split(k, pieces, i, at)
 					cut += 1
 					break
 			i += 1
@@ -890,7 +900,7 @@ def _name_starts(
 				x - bottom >= 2
 				and bottom > max(floor, x - rows)
 				and level[bottom - 1] < BACKGROUND
-				and letters[bottom:x].any()
+				and letters[bottom : x + 1].any()
 				and np.median(level[bottom:x]) >= NAMED_LEVEL
 			):
 				pieces[i] = (bottom, y, joined)
