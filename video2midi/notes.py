@@ -494,11 +494,16 @@ def detect(roll: Roll, kb: Keyboard, settings: Settings, info: dict | None = Non
 	if named_video:  # a cut where the key went dark that a name confirms is no doubt
 		dark_cuts = {(k, a) for k, a in dark_cuts if not keyed[k][3][a : a + letter_rows // 2].any()}
 	nameless = 0
+	# some videos name only the white keys' notes: which of white and black keys' bars carry names
+	names_on = {
+		black: named_video and _names_most(keyed, [key.black == black for key in kb.keys], letter_rows)
+		for black in (False, True)
+	}
 	for k, key in enumerate(kb.keys):
 		own = owns[k]
 		level, named, pieces, letters = keyed[k]
 		for a, b, joined in pieces:
-			if named_video and _nameless(a, b, letters, letter_rows):
+			if names_on[key.black] and _nameless(a, b, letters, letter_rows):
 				nameless += 1
 				continue
 			# a bar starts abruptly; a glow, a light or a picture in the background fades in
@@ -546,6 +551,16 @@ def detect(roll: Roll, kb: Keyboard, settings: Settings, info: dict | None = Non
 	notes = _drop_bursts(notes, info)
 	_together(notes, 2.0 * roll.step)
 	return notes
+
+
+def _names_most(keyed: list, which: list[bool], rows: int) -> bool:
+	"""Whether most bars of the keys `which` start with a name (`rows` tall) on them."""
+	bars = named = 0
+	for k, (_, _, pieces, letters) in enumerate(keyed):
+		if which[k]:
+			bars += len(pieces)
+			named += sum(bool(letters[max(0, a - 2) : a + rows].any()) for a, _, _ in pieces)
+	return bars > 0 and named >= NAMED_BARS * bars
 
 
 def _nameless(a: int, b: int, letters: np.ndarray, rows: int) -> bool:
@@ -826,11 +841,15 @@ def _names(letters: np.ndarray, level: np.ndarray, rows: int) -> list[tuple[int,
 	run = letters.astype(np.uint8)
 	run = cv2.morphologyEx(run[:, None], cv2.MORPH_CLOSE, np.ones((2 * close + 1, 1), np.uint8))[:, 0] > 0
 	edges = np.flatnonzero(np.diff(np.concatenate(([0], run.astype(np.int8), [0]))))
-	return [
-		(int(a), int(b))
-		for a, b in zip(edges[::2], edges[1::2])
-		if max(3, rows // 5) <= b - a <= 1.5 * rows and level[a:b].mean() >= NAMED_LEVEL
-	]
+	runs: list[list[int]] = []
+	for a, b in zip(edges[::2], edges[1::2]):
+		# a letter open in the middle ("C") is uneven only at its top and bottom: runs on one
+		# bar that fit in one name are one name (two names stacked are taller than one)
+		if runs and b - runs[-1][0] <= rows and level[runs[-1][1] : a].min() >= NAMED_LEVEL:
+			runs[-1][1] = int(b)
+		else:
+			runs.append([int(a), int(b)])
+	return [(a, b) for a, b in runs if max(3, rows // 5) <= b - a <= 1.5 * rows and level[a:b].mean() >= NAMED_LEVEL]
 
 
 def _name_starts(
@@ -881,7 +900,7 @@ def _name_starts(
 		if i + 2 < len(pieces) and pieces[i + 2][0] - y <= 2 * near and y - at < 0.6 * rows:
 			pieces[i + 1 : i + 3] = [(at, pieces[i + 2][1], True)]
 
-	for k, a, _, where in found:
+	for k, a, end, where in found:
 		if where != 'inside':
 			continue
 		pieces = keyed[k][2]
@@ -890,7 +909,7 @@ def _name_starts(
 				# a name just above where a bar starts is its own: the bar's rounded bottom, or
 				# the dim rows under the letters, show below it. The next note's name sits a whole
 				# name above the start at least, over the bar of the note before it
-				if a - x > NAME_ABOVE * rows and a - x >= shortest and y - a >= shortest:
+				if a - x > NAME_ABOVE * rows and a - x >= shortest and y - a >= shortest and end < y:
 					split(k, pieces, i, a)
 					cut += 1
 				break

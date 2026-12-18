@@ -29,6 +29,8 @@ from video2midi.notes import (
 	_name_starts,
 	_named_short,
 	_nameless,
+	_names,
+	_names_most,
 	_rejoin_lit,
 	_seams,
 	_segments,
@@ -226,6 +228,10 @@ def test_names_at_the_bottom_of_every_bar_mark_where_notes_start() -> None:
 	bar(5, 1800, 1860, piece=False)
 	level[5, 1795:1800] = 0.6
 	pieces[5].append((1795, 1860, False))
+	# key 2: a bar as short as its name, whose letters (a "C": its top and bottom) reach its top
+	bar(2, 2200, 2240, piece=False)
+	letters[2, 2222:2240] = True
+	pieces[2].append((2200, 2240, False))
 	# key 4 (black) beside key 3's bar: the white key's name spills onto it for a few rows
 	bar(3, 2000, 2060)
 	level[4, 2000:2004] = 0.3
@@ -236,7 +242,7 @@ def test_names_at_the_bottom_of_every_bar_mark_where_notes_start() -> None:
 	keep: set[tuple[int, int]] = set()
 	info: dict = {}
 	assert _name_starts(keyed, states, rows, 4, info, keep, black)
-	assert pieces[2] == [(100, 160, False), (160, 230, True)], info
+	assert pieces[2] == [(100, 160, False), (160, 230, True), (2200, 2240, False)], info
 	assert pieces[3] == [(400, 470, False), (2000, 2060, False)], info  # moved down; the sliver gone
 	assert [a for a, _, _ in pieces[5]] == [600, 660, 1795], info
 	assert pieces[4] == [(900, 960, False)], info
@@ -249,6 +255,28 @@ def test_names_at_the_bottom_of_every_bar_mark_where_notes_start() -> None:
 	quiet = [(level[0], None, other[i], np.zeros(n, bool)) for i in range(3)]
 	assert not _name_starts(quiet, states, rows, 4, {}, set(), [False] * 3)
 	assert [p for _, _, p, _ in quiet] == other
+
+
+def test_a_letter_open_in_the_middle_is_one_name() -> None:
+	rows = 36
+	level = np.zeros(400, np.float32)
+	level[90:300] = 0.9
+	letters = np.zeros(400, bool)
+	letters[100:108] = letters[121:128] = True  # a "C": uneven at its top and bottom only
+	letters[200:215] = letters[230:245] = True  # two names, one above the other
+	assert _names(letters, level, rows) == [(100, 128), (200, 215), (230, 245)]
+
+
+def test_only_keys_whose_bars_carry_names_count_as_named() -> None:
+	# names printed on the white keys' bars only: the black keys' bars have none
+	rows, n = 20, 1000
+	named = np.zeros(n, bool)
+	named[100:110] = named[300:310] = True
+	white = (np.ones(n), None, [(100, 140, False), (300, 340, False)], named)
+	black = (np.ones(n), None, [(500, 520, False), (700, 720, False)], np.zeros(n, bool))
+	keyed = [white, black]
+	assert _names_most(keyed, [True, False], rows)
+	assert not _names_most(keyed, [False, True], rows)
 
 
 def test_a_short_bar_without_a_name_is_not_a_note_where_bars_have_names() -> None:

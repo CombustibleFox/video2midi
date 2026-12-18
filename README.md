@@ -195,10 +195,12 @@ bars closely, they help tell repeated notes apart (step 6).
    every note's name at the bottom of its bar; once most bars start with a name, a name is
    taken as the start of a note: a bar is cut where a name sits inside it (a note struck
    again with no gap to see, the name hiding even the bars' rounded corners; a name just
-   above where a bar starts is that bar's own, over its rounded bottom), and a note
+   above where a bar starts is that bar's own, over its rounded bottom, and so is one that
+   runs up to the bar's top; a letter open in the middle, like a C, is still one name), and a note
    starts at the bottom of its name where the letters dim a dark bar. In such a video, a
    bar shorter than a name with no name on it is something else falling past the keys (the
-   marker that comes with a new key signature) and is dropped. Things
+   marker that comes with a new key signature) and is dropped; only on the keys whose bars
+   carry names, as some videos name the white keys' notes only. Things
    that fade in rather than arrive with a sharp edge, and bursts where dozens of keys
    start at once (a scene change or flash), are dropped. So is whatever starts after the
    last frame that shows the keys: it never reached them (and where the video goes on to
