@@ -69,12 +69,24 @@ it in your browser. Videos stay on your computer.
    inside an outline is a note the file got right; a bar with no outline is a missed note;
    an empty outline is an extra one. Keys the file plays at that moment are filled in.
    Step a frame at a time with the buttons or the `,` and `.` keys; `O` hides the
-   outlines. Hover an outline to see its note, click it to go to the frame it starts in.
+   outlines. Hover an outline to see its note; double-click it to go to the frame it starts in.
    Notes the detector was unsure of get a dashed amber outline, and ◀ ▶ (or `N` and
    `Shift+N`) step from one to the next; hovering one says why: found only by its key
    lighting up or by its printed name, split or joined by the key's light, shorter than
    two frames, a faint bar, or a key that hardly lit up while it played. On the
    reference videos these few percent of the notes hold most of the mistakes.
+
+   **Fixing notes.** Click an outline (◀ ▶ also pick the note they go to) and use the
+   buttons under the picture: *Looks right* (`K`) clears the amber flag, *Delete*,
+   *Split at the line* (`S`) makes two notes with the second struck at the dashed line
+   where the bars meet the keys, *Join with next* (`J`) makes one note of it and the next
+   note of the same key, and *Start at the line* / *End at the line* (`[` / `]`) move an
+   end to that line, so step the video until the place is on it. *Add a missed note* (`A`)
+   then a click on a bar with no outline adds it: its key, hand and length are read from
+   the picture (best with the whole bar above the line). Times snap to the grid picked for
+   the conversion. Every fix rewrites the MIDI file at once, downloads included, and
+   *Undo* (`Ctrl+Z`) takes fixes back one at a time. *Adjust and convert again* starts
+   over from the video and asks first, as it loses the fixes.
 
 *More options* holds sensitivity, shortest note, colour difference between hands, part
 of the video, a fixed tempo instead of the one found in the music, whether to follow tempo

@@ -194,11 +194,17 @@ export default function ResultView({ jobId, themeId, onAdjust, onReset }: Props)
       )}
 
       {res.notes.length > 0 && (
-        <CompareView jobId={jobId} res={res} time={time} playing={playing} colors={colors} onSeek={seek} />
+        <CompareView jobId={jobId} res={res} time={time} playing={playing} colors={colors} onSeek={seek} onEdited={(r) => { setPlaying(false); setRes(r); }} />
       )}
 
       <div className="row">
-        <button onClick={onAdjust}>Adjust and convert again</button>
+        <button
+          onClick={() => {
+            if (!res.edits || window.confirm(`Converting again starts from the video and loses your ${res.edits} fix${res.edits === 1 ? "" : "es"}. Go on?`)) onAdjust();
+          }}
+        >
+          Adjust and convert again
+        </button>
         <button onClick={onReset}>Convert another video</button>
       </div>
 

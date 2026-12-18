@@ -117,6 +117,25 @@ def test_upload_check_convert_download(server, tmp_path) -> None:
 	assert len(read_midi(str(tmp_path / 'left.mid'))) == res['tracks'][0]['count']
 	assert call(server, 'GET', f'/api/jobs/{jid}/midi?track=5')[0] == 422
 
+	# Fixing notes by hand: each fix rewrites the file, and can be taken back.
+	count = len(res['notes'])
+	status, fixed = call(server, 'POST', f'/api/jobs/{jid}/notes', {'op': 'delete', 'index': 0})
+	assert status == 200 and len(fixed['notes']) == count - 1 and fixed['edits'] == 1 and fixed['selected'] is None
+	(tmp_path / 'fixed.mid').write_bytes(call(server, 'GET', f'/api/jobs/{jid}/midi')[1])
+	assert len(read_midi(str(tmp_path / 'fixed.mid'))) == count - 1
+	n = res['notes'][1]
+	mid = (n['start'] + n['end']) / 2
+	status, fixed = call(server, 'POST', f'/api/jobs/{jid}/notes', {'op': 'split', 'index': 0, 'at': mid})
+	assert status == 200 and len(fixed['notes']) == count and abs(fixed['notes'][fixed['selected']]['start'] - mid) < 1e-3
+	status, err = call(server, 'POST', f'/api/jobs/{jid}/notes', {'op': 'split', 'index': 0, 'at': 999})
+	assert status == 422 and err['detail']
+	for _ in range(2):
+		status, fixed = call(server, 'POST', f'/api/jobs/{jid}/notes', {'op': 'undo'})
+	assert fixed['notes'] == res['notes'] and fixed['edits'] == 0
+	assert call(server, 'POST', f'/api/jobs/{jid}/notes', {'op': 'undo'})[0] == 409
+	(tmp_path / 'back.mid').write_bytes(call(server, 'GET', f'/api/jobs/{jid}/midi')[1])
+	assert len(read_midi(str(tmp_path / 'back.mid'))) == count
+
 	status, frame = call(server, 'GET', f'/api/jobs/{jid}/frame?t=1')
 	assert frame[:4] == b'\x89PNG'
 	status, clip = call(server, 'GET', f'/api/jobs/{jid}/clip?start=1&duration=2')

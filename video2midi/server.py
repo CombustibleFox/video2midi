@@ -35,6 +35,7 @@ import numpy as np
 from . import __version__
 from .cli import VIDEO_EXTS, parse_time
 from .convert import Cancelled, Options, Result, convert, locate_keyboard, track_names
+from .edits import EditError, apply_edit
 from .keyboard import KeyboardNotFoundError, parse_note
 from .media import (
 	MAX_CLIP,
@@ -50,7 +51,7 @@ from .media import (
 	ytdlp_version,
 )
 from .midi import write_midi
-from .notes import DOUBTS, Settings
+from .notes import DOUBTS, Note, Settings
 from .preview import LivePreview
 from .tempo import GRIDS
 from .video import Video
@@ -115,6 +116,9 @@ class Job:
 	live: LivePreview | None = None  # the last conversion's preview: what it had read so far
 	frames: FrameReader | None = None  # frames for the comparison view, kept open between requests
 	names: list[str] = field(default_factory=list)
+	tracks: list[int] = field(default_factory=list)  # the result's tracks, kept when fixes empty one
+	grid: str = 'off'  # the grid the result was snapped to; fixes snap to it too
+	undo: list[list[Note]] = field(default_factory=list)  # the notes before each fix, latest last
 	log: list[str] = field(default_factory=list)
 	cancel: threading.Event = field(default_factory=threading.Event)
 	lock: threading.Lock = field(default_factory=threading.Lock)
@@ -279,6 +283,9 @@ def convert_job(job: Job, options: Options) -> None:
 	job.update(
 		result=result,
 		names=track_names(result.notes),
+		tracks=sorted({n.track for n in result.notes}),
+		grid=options.grid,
+		undo=[],
 		status='done',
 		progress=1.0,
 		message=f'{len(result.notes)} notes',
@@ -406,7 +413,7 @@ def view_json(job: Job) -> dict:
 def result_json(job: Job) -> dict:
 	result = job.result
 	assert result is not None
-	tracks = sorted({n.track for n in result.notes})
+	tracks = sorted(set(job.tracks) | {n.track for n in result.notes})
 	index = {t: i for i, t in enumerate(tracks)}
 	info = []
 	for i, t in enumerate(tracks):
@@ -438,6 +445,7 @@ def result_json(job: Job) -> dict:
 			for n in result.notes
 		],
 		'doubts': DOUBTS,  # what each reason in a note's 'doubt' means
+		'edits': len(job.undo),  # fixes made by hand since the conversion (each can be undone)
 		'keyboard': {'low': keys[0].note, 'high': keys[-1].note, 'low_name': keys[0].name, 'high_name': keys[-1].name},
 		'tempo': {
 			'bpm': tm.bpm,
@@ -451,11 +459,47 @@ def result_json(job: Job) -> dict:
 	}
 
 
+def edit_notes(job: Job, edit: dict) -> int | None:
+	"""Make one fix (see edits.apply_edit; {'op': 'undo'} takes the last one back) and rewrite the
+	MIDI file. Returns the index of the note left selected, if any."""
+	result = job.result
+	assert result is not None
+	with job.lock:
+		if edit.get('op') == 'undo':
+			if not job.undo:
+				raise ApiError(409, 'There is nothing to undo.')
+			result.notes = job.undo.pop()
+			picked = None
+		else:
+			tracks = sorted(set(job.tracks) | {n.track for n in result.notes})
+			edit = dict(edit)
+			if 'track' in edit:  # the page counts tracks from 0 in its own order
+				try:
+					edit['track'] = tracks[int(edit['track'])]
+				except (TypeError, ValueError, IndexError) as e:
+					raise ApiError(422, 'There is no such track.') from e
+			try:
+				notes, picked = apply_edit(result.notes, edit, result.tempo, job.grid)
+			except EditError as e:
+				raise ApiError(422, str(e)) from e
+			job.undo.append(result.notes)
+			del job.undo[:-UNDO_STEPS]
+			result.notes = notes
+		names = job.names or track_names(result.notes)
+		tracks = sorted(set(job.tracks) | {n.track for n in result.notes})
+		# not job.version: that tells the page a conversion finished, and would reload the result
+		write_midi(os.path.join(job.dir, 'output.mid'), result.notes, result.tempo, track_names=names[: len(tracks)])
+	return next((k for k, n in enumerate(result.notes) if n is picked), None)
+
+
+UNDO_STEPS = 500
+
+
 def track_midi(job: Job, track: int) -> tuple[str, str]:
 	"""(path, name) of a MIDI file with only one track's notes."""
 	result = job.result
 	assert result is not None
-	tracks = sorted({n.track for n in result.notes})
+	tracks = sorted(set(job.tracks) | {n.track for n in result.notes})
 	if not 0 <= track < len(tracks):
 		raise ApiError(422, 'There is no such track.')
 	name = job.names[track] if track < len(job.names) else f'Track {track + 1}'
@@ -508,6 +552,7 @@ ROUTES: list[tuple[str, re.Pattern, str]] = [
 		('GET', r'/api/jobs/(\w{32})/live\.jpg', 'live_frame'),
 		('GET', r'/api/jobs/(\w{32})/result', 'result'),
 		('GET', r'/api/jobs/(\w{32})/midi', 'midi'),
+		('POST', r'/api/jobs/(\w{32})/notes', 'notes'),
 		('GET', r'/api/jobs/(\w{32})/view/(\d+)\.jpg', 'view_frame'),
 		('GET', r'/api/jobs/(\w{32})/frame', 'frame'),
 		('GET', r'/api/jobs/(\w{32})/clip', 'clip'),
@@ -797,6 +842,15 @@ class Handler(BaseHTTPRequestHandler):
 			frame = cv2.resize(frame, (VIEW_WIDTH, h), interpolation=cv2.INTER_AREA)
 		jpeg = cv2.imencode('.jpg', frame, [cv2.IMWRITE_JPEG_QUALITY, 88])[1].tobytes()
 		self._send(jpeg, 'image/jpeg', cache='private, max-age=3600')
+
+	def api_notes(self, jid: str) -> None:
+		"""Fix a note by hand (JSON as edits.apply_edit takes, or {op: undo}); the result after it,
+		with 'selected': the index of the note the fix leaves selected (or null)."""
+		job = self._job(jid)
+		if job.result is None or job.status != 'done':
+			raise ApiError(409, 'There is no result to fix.')
+		selected = edit_notes(job, self._body())
+		self._json({**result_json(job), 'selected': selected})
 
 	def api_midi(self, jid: str) -> None:
 		"""The MIDI file: every track, or ?track=N for one track on its own."""

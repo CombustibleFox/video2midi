@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { NoteOut, Result, viewFrameUrl } from "./api";
+import { editNotes, NoteEdit, NoteOut, Result, viewFrameUrl } from "./api";
 import { fmtTime, noteName } from "./notes";
 import { useStored } from "./storage";
 
@@ -12,13 +12,34 @@ interface Props {
   /** Track colours, as values. */
   colors: string[];
   onSeek: (t: number) => void;
+  /** After a fix by hand: the result as it now stands. */
+  onEdited: (res: Result) => void;
 }
 
 /**
  * The video at the playhead with the MIDI file's notes drawn over it, falling with the video's
  * own bars, so a person can see where the two disagree.
  */
-export default function CompareView({ jobId, res, time, playing, colors, onSeek }: Props) {
+/** The roll's background colour: the commonest colour above the keys. */
+function background(data: ImageData, rows: number): number[] {
+  const counts = new Map<number, { n: number; sum: number[] }>();
+  const stepX = Math.max(1, Math.floor(data.width / 64)), stepY = Math.max(1, Math.floor(rows / 48));
+  for (let y = 0; y < rows; y += stepY)
+    for (let x = 0; x < data.width; x += stepX) {
+      const o = (y * data.width + x) * 4;
+      const c = [data.data[o], data.data[o + 1], data.data[o + 2]];
+      const k = (c[0] >> 4) * 256 + (c[1] >> 4) * 16 + (c[2] >> 4);
+      const e = counts.get(k) ?? { n: 0, sum: [0, 0, 0] };
+      e.n++;
+      c.forEach((v, j) => (e.sum[j] += v));
+      counts.set(k, e);
+    }
+  let best = { n: 0, sum: [0, 0, 0] };
+  for (const e of counts.values()) if (e.n > best.n) best = e;
+  return best.sum.map((v) => v / Math.max(1, best.n));
+}
+
+export default function CompareView({ jobId, res, time, playing, colors, onSeek, onEdited }: Props) {
   const view = res.view;
   const fps = view.fps;
   const offset = res.video_offset;
@@ -27,6 +48,11 @@ export default function CompareView({ jobId, res, time, playing, colors, onSeek 
   const [shown, setShown] = useState<{ n: number; src: string } | null>(null);
   const [loading, setLoading] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
+  const [sel, setSel] = useState<number | null>(null); // the note being fixed (index into res.notes)
+  const [adding, setAdding] = useState(false); // the next click on a bar adds it as a note
+  const [busy, setBusy] = useState(false);
+  const [editError, setEditError] = useState<string | null>(null);
+  const [hint, setHint] = useState<string | null>(null);
 
   const lastFrame = view.frames > 0 ? view.frames - 1 : Infinity;
   const frameAt = (t: number) => Math.min(lastFrame, Math.max(0, Math.round((t + offset) * fps)));
@@ -75,20 +101,164 @@ export default function CompareView({ jobId, res, time, playing, colors, onSeek 
   );
   const why = (note: NoteOut) => (note.doubt ?? []).map((d) => res.doubts?.[d] ?? d).join("; ");
 
+  // what to draw: the notes as they stand in the frame shown
+  const n = shown?.n ?? want;
+  const tf = n / fps - offset; // file time of that frame: the moment at the keys
+  const v = view.speed;
+  // the doubtful note after (or before) the one at the frame shown, with the bar just above the keys
+  const lead = v > 0 ? Math.min(0.5, (view.hit - y0) / v / 3) : 0;
+  const aim = (note: NoteOut) => Math.max(0, note.start - lead); // the page does not go before 0:00
+  const visited = useRef(-1); // the last one gone to, while the picture is still where it was
+  const here = (j: number) => j >= 0 && j < doubtful.length && Math.abs(aim(doubtful[j].note) - tf) < 0.5 / fps;
+  let picked = sel === null ? -1 : doubtful.findIndex((d) => d.i === sel);
+  if (picked < 0 && sel === null && here(visited.current)) picked = visited.current;
+  const atDoubt = picked >= 0 ? picked : doubtful.findIndex(({ note }) => Math.abs(aim(note) - tf) < 0.5 / fps);
+  const jump = (dir: 1 | -1) => {
+    // from the one picked (or just looked at) to the next in the list; otherwise from the time shown
+    let to = picked >= 0 ? doubtful[picked + dir] : undefined;
+    if (picked >= 0) visited.current = picked + dir;
+    else {
+      const later = doubtful.filter(({ note }) => (dir > 0 ? aim(note) > tf - 0.5 / fps : aim(note) < tf - 0.5 / fps));
+      to = dir > 0 ? later[0] : later[later.length - 1];
+      visited.current = to ? doubtful.indexOf(to) : -1;
+    }
+    if (!to) return;
+    setSel(to.i);
+    setAdding(false);
+    onSeek(aim(to.note) + 1e-4);
+  };
+
+  // fixes: each one goes to the server, which rewrites the MIDI file and says what is selected now
+  const selected = sel !== null && sel < res.notes.length ? res.notes[sel] : null;
+  const edit = async (e: NoteEdit) => {
+    if (busy) return;
+    setBusy(true);
+    setEditError(null);
+    setHint(null);
+    try {
+      const r = await editNotes(jobId, e);
+      onEdited(r);
+      setSel(r.selected);
+    } catch (err) {
+      setEditError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const inside = selected !== null && tf > selected.start + 0.02 && tf < selected.end - 0.02;
+  const fix = (op: "ok" | "delete" | "join" | "split" | "start" | "end") => {
+    if (sel === null || !selected) return;
+    if (op === "split") edit({ op, index: sel, at: tf });
+    else if (op === "start") edit({ op: "set", index: sel, start: tf });
+    else if (op === "end") edit({ op: "set", index: sel, end: tf });
+    else edit({ op, index: sel });
+  };
+
+  // adding a missed note: the bar clicked, followed up and down its key in the frame shown
+  const picture = useRef<{ src: string; data: ImageData } | null>(null);
+  const pixels = async (): Promise<ImageData | null> => {
+    if (!shown) return null;
+    if (picture.current?.src === shown.src) return picture.current.data;
+    const img = new Image();
+    img.src = shown.src;
+    await img.decode();
+    const c = document.createElement("canvas");
+    c.width = img.naturalWidth;
+    c.height = img.naturalHeight;
+    const g = c.getContext("2d", { willReadFrequently: true })!;
+    g.drawImage(img, 0, 0);
+    const data = g.getImageData(0, 0, c.width, c.height);
+    picture.current = { src: shown.src, data };
+    return data;
+  };
+  const svgRef = useRef<SVGSVGElement>(null);
+  const addAt = async (clientX: number, clientY: number) => {
+    const svg = svgRef.current;
+    if (!svg || v <= 0) return;
+    const pt = new DOMPoint(clientX, clientY).matrixTransform(svg.getScreenCTM()!.inverse());
+    if (pt.y >= view.hit) return setEditError("Click a bar above the keys.");
+    const under = view.keys.filter((k) => pt.x >= k.x0 && pt.x <= k.x1);
+    const key = under.find((k) => k.black) ?? under[0];
+    const data = await pixels();
+    if (!key || !data) return;
+    // rows of the bar: from the click up and down while the colour stays the bar's somewhere across its
+    // width (the note names printed on bars sit in the middle)
+    const sx = data.width / W, sy = data.height / (y1 - y0);
+    const cols = [0.2, 0.5, 0.8].map((f) => Math.min(data.width - 1, Math.max(0, Math.round((key.x0 + (key.x1 - key.x0) * f) * sx))));
+    const rgb = (y: number, px: number) => {
+      const o = (Math.min(data.height - 1, Math.max(0, y)) * data.width + px) * 4;
+      return [data.data[o], data.data[o + 1], data.data[o + 2]];
+    };
+    const y = Math.round((pt.y - y0) * sy);
+    const sat = (c: number[]) => Math.max(...c) - Math.min(...c);
+    const near = Math.max(2, Math.round(0.01 * data.height));
+    let c0 = rgb(y, cols[1]); // the bar's colour: the most colourful pixel near the click, not a printed letter
+    for (let yy = y - near; yy <= y + near; yy++) for (const x of cols) if (sat(rgb(yy, x)) > sat(c0)) c0 = rgb(yy, x);
+    const lum = (c: number[]) => c[0] + c[1] + c[2];
+    const dist = (a: number[], b: number[]) => a.reduce((t, x, j) => t + Math.abs(x - b[j]), 0);
+    const hitRow = Math.round((view.hit - y0) * sy);
+    const bg = background(data, hitRow);
+    const like = (c: number[]) =>
+      (dist(c, c0) < 140 && dist(c, c0) < dist(c, bg)) || // bars are shaded; the gaps between them are background
+      (sat(c) < 40 && lum(c) > lum(c0) + 30 && lum(c) > lum(bg) + 60); // or a letter printed on it, or glow
+    const same = (yy: number) => cols.some((x) => like(rgb(yy, x)));
+    const walk = (from: number, dir: 1 | -1, stop: number) => {
+      let end = from;
+      while (end !== stop && same(end + dir)) end += dir;
+      return end;
+    };
+    const top = walk(y, -1, 0);
+    const bottom = walk(y, 1, hitRow);
+    const toY = (row: number) => y0 + row / sy;
+    // already struck (or in the glow where bars meet the keys): where it started is out of sight
+    const atKeys = bottom >= hitRow - Math.max(3, Math.round(0.025 * data.height));
+    let start = atKeys ? tf : tf + (view.hit - toY(bottom + 1)) / v;
+    let end = tf + (view.hit - toY(top)) / v;
+    // never over a note of the same key: a bar runs into the next one with hardly a gap
+    const at = tf + (view.hit - pt.y) / v;
+    for (const o of res.notes) {
+      if (o.pitch !== key.pitch) continue;
+      if (o.start <= at && o.end >= at) return setEditError("That bar already has a note: click it to fix it.");
+      if (o.end < at) start = Math.max(start, o.end);
+      else end = Math.min(end, o.start);
+    }
+    // the hand: the track whose colour in the video is nearest the bar's
+    const hex = (h: string) => [1, 3, 5].map((j) => parseInt(h.slice(j, j + 2), 16));
+    const off = (h: string) => dist(hex(h), c0);
+    const track = res.tracks.reduce((best, t, j) => (off(t.color) < off(res.tracks[best].color) ? j : best), 0);
+    if (res.tracks.length && off(res.tracks[track].color) > 200) return setEditError("That doesn't look like a bar: click inside one.");
+    setAdding(false);
+    await edit({ op: "add", pitch: key.pitch, start, end, track });
+    if (atKeys) setHint("This bar had already reached the keys, so its start is a guess: step back to where its bottom is on the dashed line and press Start at the line.");
+  };
+
   // frame/second steps; , and . step a frame like most video players
   const step = (frames: number) => {
-    const n = Math.min(lastFrame, Math.max(0, want + frames));
-    onSeek(n / fps - offset + 1e-4);
+    const m = Math.min(lastFrame, Math.max(0, want + frames));
+    onSeek(m / fps - offset + 1e-4);
   };
   useEffect(() => {
     if (!open.on) return;
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement;
       if (/^(INPUT|SELECT|TEXTAREA)$/.test(el.tagName)) return;
-      if (e.key === ",") step(-1);
-      else if (e.key === ".") step(1);
-      else if (e.key === "o" || e.key === "O") setOutlines((v) => !v);
-      else if ((e.key === "n" || e.key === "N") && doubtful.length) jump(e.key === "n" ? 1 : -1);
+      const k = e.key;
+      if ((e.ctrlKey || e.metaKey) && (k === "z" || k === "Z")) {
+        if (res.edits) edit({ op: "undo" });
+      } else if (e.ctrlKey || e.metaKey || e.altKey) return;
+      else if (k === ",") step(-1);
+      else if (k === ".") step(1);
+      else if (k === "o" || k === "O") setOutlines((x) => !x);
+      else if ((k === "n" || k === "N") && doubtful.length) jump(k === "n" ? 1 : -1);
+      else if (k === "a" || k === "A") setAdding((x) => !x);
+      else if (k === "Escape") { setSel(null); setAdding(false); }
+      else if (!selected) return;
+      else if (k === "Delete" || k === "Backspace") fix("delete");
+      else if (k === "k" || k === "K" || k === "Enter") fix("ok");
+      else if ((k === "s" || k === "S") && inside) fix("split");
+      else if (k === "j" || k === "J") fix("join");
+      else if (k === "[") fix("start");
+      else if (k === "]") fix("end");
       else return;
       e.preventDefault();
     };
@@ -96,18 +266,6 @@ export default function CompareView({ jobId, res, time, playing, colors, onSeek 
     return () => window.removeEventListener("keydown", onKey);
   });
 
-  // what to draw: the notes as they stand in the frame shown
-  const n = shown?.n ?? want;
-  const tf = n / fps - offset; // file time of that frame
-  // the doubtful note after (or before) the one at the frame shown, with the bar just above the keys
-  const lead = view.speed > 0 ? Math.min(0.5, (view.hit - y0) / view.speed / 3) : 0;
-  const atDoubt = doubtful.findIndex(({ note }) => Math.abs(note.start - lead - tf) < 0.5 / fps);
-  const jump = (dir: 1 | -1) => {
-    const later = doubtful.filter(({ note }) => (dir > 0 ? note.start - lead > tf + 0.5 / fps : note.start - lead < tf - 0.5 / fps));
-    const to = dir > 0 ? later[0] : later[later.length - 1];
-    if (to) onSeek(Math.max(0, to.note.start - lead) + 1e-4);
-  };
-  const v = view.speed;
   const reach = v > 0 ? (view.hit - y0) / v : 0; // seconds of music above the keys
   const bars: { note: NoteOut; i: number; x: number; w: number; top: number; bottom: number }[] = [];
   const held: { note: NoteOut; i: number }[] = [];
@@ -125,11 +283,11 @@ export default function CompareView({ jobId, res, time, playing, colors, onSeek 
   }
   const color = (note: NoteOut) => colors[note.track] ?? colors[0] ?? "#4cc38a";
   const hand = (note: NoteOut) => res.tracks[note.track]?.name.toLowerCase() ?? "";
+  const label = (note: NoteOut) => `${noteName(note.pitch)}${res.tracks.length > 1 ? ` · ${hand(note)}` : ""}`;
   const tip = (note: NoteOut) =>
-    `${noteName(note.pitch)}${res.tracks.length > 1 ? ` · ${hand(note)}` : ""} · starts ${fmtTime(note.start)} · ${(note.end - note.start).toFixed(2)} s long` +
+    `${label(note)} · starts ${fmtTime(note.start)} · ${(note.end - note.start).toFixed(2)} s long` +
     (note.doubt?.length ? `\nWorth checking: ${why(note)}` : "") +
-    "\nClick to go to the frame it starts in";
-  const font = Math.max(12, W / 80);
+    "\nClick to fix it; double-click to go to the frame it starts in";
 
   return (
     <details className="clipbox compare" open={open.on} onToggle={(e) => setOpen({ on: (e.target as HTMLDetailsElement).open })}>
@@ -143,6 +301,7 @@ export default function CompareView({ jobId, res, time, playing, colors, onSeek 
             {doubtful.length > 0 && (
               <li><span className="doubt">Dashed amber outline</span>: a note the detector was unsure of. The ◀ ▶ buttons (or <kbd>N</kbd> and <kbd>Shift</kbd>+<kbd>N</kbd>) go from one to the next; hover it to see why.</li>
             )}
+            <li><b>To fix a note</b>, click its outline and use the buttons under the picture. Splitting and moving an end work at the dashed line where the bars meet the keys: step the video until the place is on the line. To add a missed note, press <b>Add a missed note</b> and click its bar.</li>
           </ul>
 
           <div className="compare-tools">
@@ -154,7 +313,7 @@ export default function CompareView({ jobId, res, time, playing, colors, onSeek 
             <button type="button" onClick={() => step(1)} title="One frame on (.)">Frame ▶</button>
             <button type="button" onClick={() => step(Math.round(fps))} title="One second on">+1 s</button>
             <span className="spacer" />
-            {doubtful.length > 0 && (
+            {doubtful.length > 0 ? (
               <span className="doubt-nav" title="Notes the detector was unsure of, drawn dashed in amber (N / Shift+N)">
                 <button type="button" onClick={() => jump(-1)}>◀</button>
                 <span>
@@ -162,15 +321,18 @@ export default function CompareView({ jobId, res, time, playing, colors, onSeek 
                 </span>
                 <button type="button" onClick={() => jump(1)}>▶</button>
               </span>
-            )}
+            ) : res.notes.some((x) => x.doubt) === false && (res.edits ?? 0) > 0 ? (
+              <span className="doubt-nav done">✓ All checked</span>
+            ) : null}
             <label className="inline" title="Draw the MIDI notes over the video (O)">
               <input type="checkbox" checked={outlines} onChange={(e) => setOutlines(e.target.checked)} /> Show MIDI notes
             </label>
           </div>
 
-          <div className={"compare-view" + (playing ? " playing" : "")}>
-            <svg viewBox={`0 ${y0} ${W} ${y1 - y0}`} style={{ aspectRatio: `${W} / ${y1 - y0}` }} role="img"
-              aria-label={`Frame ${n} of the video with ${bars.length} MIDI notes drawn over it`}>
+          <div className={"compare-view" + (playing ? " playing" : "") + (adding ? " adding" : "")}>
+            <svg ref={svgRef} viewBox={`0 ${y0} ${W} ${y1 - y0}`} style={{ aspectRatio: `${W} / ${y1 - y0}` }} role="img"
+              aria-label={`Frame ${n} of the video with ${bars.length} MIDI notes drawn over it`}
+              onClick={(e) => { if (adding) addAt(e.clientX, e.clientY); }}>
               <rect x={0} y={y0} width={W} height={y1 - y0} fill="#000" />
               {shown && <image href={shown.src} x={0} y={y0} width={W} height={y1 - y0} preserveAspectRatio="none" />}
               {outlines && (
@@ -181,13 +343,18 @@ export default function CompareView({ jobId, res, time, playing, colors, onSeek 
                     return <rect key={`k${i}`} x={k.x0} y={a} width={k.x1 - k.x0} height={b - a} fill={color(note)} opacity={0.55} />;
                   })}
                   {bars.map(({ note, i, x, w, top, bottom }) => (
-                    <g key={i} className="mnote" onClick={() => onSeek(note.start + 1e-4)}>
+                    <g key={i} className={"mnote" + (i === sel ? " sel" : "")}
+                      onClick={(e) => { if (adding) return; e.stopPropagation(); setSel(i); setEditError(null); }}
+                      onDoubleClick={() => onSeek(note.start + 1e-4)}>
                       <title>{tip(note)}</title>
                       <rect x={x} y={top} width={w} height={bottom - top} fill="transparent" stroke="#000" strokeWidth={5} opacity={0.6} vectorEffect="non-scaling-stroke" />
                       <rect x={x} y={top} width={w} height={bottom - top} fill="transparent" stroke={color(note)} strokeWidth={2.5} vectorEffect="non-scaling-stroke" />
                       {note.doubt?.length ? (
                         <rect x={x - 3} y={top - 3} width={w + 6} height={bottom - top + 6} fill="transparent" stroke="#ffb020" strokeWidth={2.5} strokeDasharray="7 4" vectorEffect="non-scaling-stroke" />
                       ) : null}
+                      {i === sel && (
+                        <rect x={x - 6} y={top - 6} width={w + 12} height={bottom - top + 12} fill="transparent" stroke="#fff" strokeWidth={3} vectorEffect="non-scaling-stroke" />
+                      )}
                     </g>
                   ))}
                   <line x1={0} x2={W} y1={view.hit} y2={view.hit} stroke="#fff" strokeOpacity={0.35} strokeDasharray="6 6" vectorEffect="non-scaling-stroke" />
@@ -196,10 +363,49 @@ export default function CompareView({ jobId, res, time, playing, colors, onSeek 
             </svg>
             {failed && <p className="notice err compare-failed">{failed}</p>}
           </div>
-          <p className="muted small">
-            Filled keys: what the MIDI plays at this moment. Dashed line: where the bars meet the keys. Hover an outline to see its note; click it to go to the frame it starts in.
-          </p>
 
+          <div className="fixbar" aria-live="polite">
+            {adding ? (
+              <>
+                <span className="what">Click a bar the MIDI missed (one with no outline). Its start and end are read from the picture, best with the whole bar above the dashed line; adjust them after if they are off.</span>
+                <span className="spacer" />
+                <button type="button" onClick={() => setAdding(false)}>Cancel</button>
+              </>
+            ) : selected ? (
+              <>
+                <span className="what">
+                  <b>{label(selected)}</b> · {fmtTime(selected.start)}–{fmtTime(selected.end)} ({(selected.end - selected.start).toFixed(2)} s)
+                  {selected.doubt?.length ? <span className="doubt"> · {why(selected)}</span> : null}
+                </span>
+                {selected.doubt?.length ? (
+                  <button type="button" disabled={busy} onClick={() => fix("ok")} title="The note is right as it is (K)">✓ Looks right</button>
+                ) : null}
+                <button type="button" disabled={busy} onClick={() => fix("delete")} title="Remove this note (Delete)">Delete</button>
+                <button type="button" disabled={busy || !inside} onClick={() => fix("split")}
+                  title={inside ? "Two notes: the second struck at the dashed line (S)" : "Step the video until the break is at the dashed line"}>Split at the line</button>
+                <button type="button" disabled={busy} onClick={() => fix("join")} title="One note with the next note of this key (J)">Join with next</button>
+                <button type="button" disabled={busy || tf >= selected.end - 0.02} onClick={() => fix("start")} title="Start the note at the dashed line ([)">Start at the line</button>
+                <button type="button" disabled={busy || tf <= selected.start + 0.02} onClick={() => fix("end")} title="End the note at the dashed line (])">End at the line</button>
+                <button type="button" onClick={() => setSel(null)} title="Esc">Done</button>
+              </>
+            ) : (
+              <>
+                <span className="what muted">Click an outline to fix that note.</span>
+                <span className="spacer" />
+                <button type="button" onClick={() => { setAdding(true); setSel(null); }} title="Then click its bar (A)">+ Add a missed note</button>
+              </>
+            )}
+            {(res.edits ?? 0) > 0 && (
+              <button type="button" disabled={busy} onClick={() => edit({ op: "undo" })} title="Take back the last fix (Ctrl+Z)">
+                ↶ Undo ({res.edits})
+              </button>
+            )}
+          </div>
+          {editError && <p className="notice err">{editError}</p>}
+          {hint && !editError && <p className="notice">{hint}</p>}
+          <p className="muted small">
+            Filled keys: what the MIDI plays at this moment. Dashed line: where the bars meet the keys. Fixes change the MIDI file you download; keys: <kbd>K</kbd> looks right, <kbd>Delete</kbd>, <kbd>S</kbd> split, <kbd>J</kbd> join, <kbd>[</kbd> <kbd>]</kbd> start/end at the line, <kbd>A</kbd> add, <kbd>Ctrl</kbd>+<kbd>Z</kbd> undo.
+          </p>
         </>
       )}
     </details>

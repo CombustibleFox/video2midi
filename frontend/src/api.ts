@@ -144,6 +144,7 @@ export interface Result {
   tracks: Track[];
   notes: NoteOut[];
   doubts?: Record<string, string>; // what each reason a note may be wrong means
+  edits?: number; // fixes made by hand since the conversion
   keyboard: { low: number; high: number; low_name: string; high_name: string };
   tempo: { bpm: number; offset: number; map: TempoPoint[]; bars?: BarStart[] };
   view: ViewInfo;
@@ -195,6 +196,15 @@ export const cancelJob = (id: string) => call<JobState>("POST", `api/jobs/${id}/
 export const getLive = (id: string, version: number | null) => call<LiveState>("GET", `api/jobs/${id}/live?v=${version ?? ""}`);
 export const liveFrameUrl = (id: string, frame: number) => `api/jobs/${id}/live.jpg?f=${frame}`;
 export const getResult = (id: string) => call<Result>("GET", `api/jobs/${id}/result`);
+
+/** A fix by hand: ok, delete, split {at}, join, set {start, end}, add {pitch, start, end, track}, or undo. */
+export type NoteEdit =
+  | { op: "ok" | "delete" | "join"; index: number }
+  | { op: "split"; index: number; at: number }
+  | { op: "set"; index: number; start?: number; end?: number }
+  | { op: "add"; pitch: number; start: number; end: number; track: number }
+  | { op: "undo" };
+export const editNotes = (id: string, edit: NoteEdit) => call<Result & { selected: number | null }>("POST", `api/jobs/${id}/notes`, edit);
 /** Install or update yt-dlp for the Python video2midi runs on. Takes effect without a restart. */
 export const updateYtdlp = () => call<{ version: string; python: string }>("POST", "api/ytdlp/update", {});
 export const ping = () => fetch("api/ping").catch(() => undefined);
