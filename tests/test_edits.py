@@ -58,6 +58,30 @@ def test_a_note_may_touch_its_neighbours_to_the_rounding_of_the_page() -> None:
 	assert picked is not None and len(out) == 5
 
 
+def test_a_note_lines_up_with_the_chord_it_is_struck_with() -> None:
+	chord = [Note(60, 1.0, 2.0), Note(64, 1.0, 2.0), Note(67, 1.06, 1.95), Note(48, 3.0, 4.0)]
+	_, picked = apply_edit(chord, {'op': 'align', 'index': 2}, TM)
+	assert picked is not None and (picked.start, picked.end) == (1.0, 2.0)
+	# the chord wins over notes of the other hand that start a little nearer
+	_, picked = apply_edit([*chord, Note(36, 1.01, 1.5, track=1)], {'op': 'align', 'index': 2}, TM)
+	assert picked is not None and picked.start == 1.0
+	# a note far from the rest stays: nothing to line up with
+	with pytest.raises(EditError):
+		apply_edit(chord, {'op': 'align', 'index': 3}, TM)
+	# only the start lines up when no note of the chord ends near its end
+	_, picked = apply_edit([Note(60, 1.0, 2.0), Note(67, 1.05, 1.5)], {'op': 'align', 'index': 1}, TM)
+	assert picked is not None and (picked.start, picked.end) == (1.0, 1.5)
+	with pytest.raises(EditError):  # already in line
+		apply_edit(chord, {'op': 'align', 'index': 1}, TM)
+
+
+def test_several_notes_go_at_once() -> None:
+	out, picked = apply_edit(notes(), {'op': 'delete', 'indices': [0, 2, 3]}, TM)
+	assert picked is None and [n.pitch for n in out] == [64]
+	with pytest.raises(EditError):
+		apply_edit(notes(), {'op': 'delete', 'indices': [1, 9]}, TM)
+
+
 def test_edits_snap_to_the_grid_the_notes_were_snapped_to() -> None:
 	_, picked = apply_edit(notes(), {'op': 'split', 'index': 0, 'at': 0.52}, TM, grid='1/8')
 	assert picked.start == 0.5

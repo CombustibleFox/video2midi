@@ -87,7 +87,11 @@ it in your browser. Videos stay on your computer.
    nearest the click, when the picture shows one), *Split at the line* splits it at the
    dashed line where the bars meet the keys, *Join with next* (`J`) makes one note of it
    and the next note of the same key, and *Start at the line* / *End at the line* (`[` / `]`) move an
-   end to that line, so step the video until the place is on it. *Add a missed note* (`A`)
+   end to that line, so step the video until the place is on it. *Align with chord* (`C`)
+   starts the note with the chord it is struck with (the start most notes of other keys
+   within 0.15 s share) and ends it with them if they end near it; hovering the button
+   shows where. To delete several notes at once, Shift+click them or drag a box across
+   them, then press *Delete*: one Undo brings them all back. *Add a missed note* (`A`)
    then a click on a bar with no outline adds it: its key, hand and length are read from
    the picture (best with the whole bar above the line). Times snap to the grid picked for
    the conversion. Every fix rewrites the MIDI file at once, downloads included, and

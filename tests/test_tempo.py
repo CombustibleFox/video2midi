@@ -183,3 +183,11 @@ def test_a_slowdown_is_followed_beat_by_beat() -> None:
 		assert abs(b * 4 - round(b * 4)) < 0.15  # every note on its sixteenth
 	assert all(min(abs(p - 0), abs(p - 2), abs(p - 4)) < 0.05 for p in bass_positions(out, tm))
 	assert min(tm.bpms) < 80  # the slowdown is in the map
+
+
+def test_a_short_note_just_ahead_of_the_file_start_keeps_its_length() -> None:
+	# the file starts on the first beat; a grace note played 30 ms ahead of it starts with the file
+	notes = [Note(85, 1.97, 1.99)] + [Note(60 + k % 5, 2.0 + 0.5 * k, 2.4 + 0.5 * k) for k in range(40)]
+	out, _, _ = timing(notes, bpm=120.0, tempo_changes=False)
+	grace = next(n for n in out if n.pitch == 85)
+	assert grace.start == 0.0 and abs(grace.end - 0.02) < 1e-6

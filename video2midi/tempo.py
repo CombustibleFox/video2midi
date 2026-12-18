@@ -753,5 +753,7 @@ def timing(
 	else:
 		# the bar line at or just before the start of the video (a negative offset)
 		offset = min(tm.time_at(tm.bar_line(tm.beat_at(0.0))), 0.0)
-	notes = [replace(n, start=max(0.0, n.start - offset), end=max(0.0, n.end - offset)) for n in notes]
+	# a note a hair ahead of the file's start starts with it, keeping its length (a short one
+	# would otherwise end at 0 too, and never sound)
+	notes = [replace(n, start=max(0.0, n.start - offset), end=max(n.end - offset, n.end - n.start)) for n in notes]
 	return notes, tm.shifted(-offset).from_zero(), offset

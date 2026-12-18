@@ -199,7 +199,8 @@ export const getResult = (id: string) => call<Result>("GET", `api/jobs/${id}/res
 
 /** A fix by hand: ok, delete, split {at}, join, set {start, end}, add {pitch, start, end, track}, or undo. */
 export type NoteEdit =
-  | { op: "ok" | "delete" | "join"; index: number }
+  | { op: "ok" | "delete" | "join" | "align"; index: number }
+  | { op: "delete"; indices: number[] }
   | { op: "split"; index: number; at: number }
   | { op: "set"; index: number; start?: number; end?: number }
   | { op: "add"; pitch: number; start: number; end: number; track: number }
