@@ -194,7 +194,8 @@ bars closely, they help tell repeated notes apart (step 6).
    there. Very short notes hidden under their names are still found. Some tutorials print
    every note's name at the bottom of its bar; once most bars start with a name, a name is
    taken as the start of a note: a bar is cut where a name sits inside it (a note struck
-   again with no gap to see, the name hiding even the bars' rounded corners), and a note
+   again with no gap to see, the name hiding even the bars' rounded corners; a name just
+   above where a bar starts is that bar's own, over its rounded bottom), and a note
    starts at the bottom of its name where the letters dim a dark bar. In such a video, a
    bar shorter than a name with no name on it is something else falling past the keys (the
    marker that comes with a new key signature) and is dropped. Things

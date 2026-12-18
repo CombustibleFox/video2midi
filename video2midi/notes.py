@@ -816,6 +816,7 @@ def _rejoin_lit(
 
 NAMES_AT_STARTS = 0.75  # share of the names found that sit where a bar starts, from which every name marks a start
 NAMED_BARS = 0.5  # and the share of the bars that must start with a name: a video that names its notes
+NAME_ABOVE = 0.6  # names: a name less than this much of its height above a bar's start is that bar's
 
 
 def _names(letters: np.ndarray, level: np.ndarray, rows: int) -> list[tuple[int, int]]:
@@ -848,8 +849,9 @@ def _name_starts(
 	sit where a bar starts (NAMES_AT_STARTS) and most bars start with one (NAMED_BARS), bars are cut at the names inside them, and a bar
 	that starts on a name is moved down to the bottom of it. `keyed`: per key (level, named,
 	pieces, letters), changed in place; cuts are added to `keep`, so they stay apart. A black
-	key's name is wider than its bar: the faint sliver of it on a white key beside it is no note
-	(`black`: which keys are black). Returns whether the video names its notes so."""
+	key's name is wider than its bar, and a big name on a white key's bar can spill onto the black
+	keys beside it: the faint sliver of it on the key beside is no note (`black`: which keys are
+	black). Returns whether the video names its notes so."""
 	near = 4
 	found = []  # key, name rows, where it is
 	for k, (level, _, pieces, letters) in enumerate(keyed):
@@ -885,7 +887,10 @@ def _name_starts(
 		pieces = keyed[k][2]
 		for i, (x, y, _) in enumerate(pieces):
 			if x < a - near and y > a:
-				if a - x >= shortest and y - a >= shortest:
+				# a name just above where a bar starts is its own: the bar's rounded bottom, or
+				# the dim rows under the letters, show below it. The next note's name sits a whole
+				# name above the start at least, over the bar of the note before it
+				if a - x > NAME_ABOVE * rows and a - x >= shortest and y - a >= shortest:
 					split(k, pieces, i, a)
 					cut += 1
 				break
@@ -928,9 +933,7 @@ def _name_starts(
 				moved += 1
 	dropped = 0
 	for k, (level, _, pieces, _) in enumerate(keyed):
-		if black[k]:
-			continue
-		sides = [j for j in (k - 1, k + 1) if 0 <= j < len(keyed) and black[j]]
+		sides = [j for j in (k - 1, k + 1) if 0 <= j < len(keyed) and black[j] != black[k]]
 		keep_ = []
 		for x, y, joined in pieces:
 			if (

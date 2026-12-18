@@ -222,14 +222,24 @@ def test_names_at_the_bottom_of_every_bar_mark_where_notes_start() -> None:
 	letters[1, 1500] = True
 	pieces[1].append((1500, 1560, False))
 
+	# key 5: the bar's rounded bottom shows a few rows below its name: one note, not cut there
+	bar(5, 1800, 1860, piece=False)
+	level[5, 1795:1800] = 0.6
+	pieces[5].append((1795, 1860, False))
+	# key 4 (black) beside key 3's bar: the white key's name spills onto it for a few rows
+	bar(3, 2000, 2060)
+	level[4, 2000:2004] = 0.3
+	pieces[4].append((2000, 2004, False))
+
 	keyed = [(level[k], None, pieces[k], letters[k]) for k in range(len(black))]
 	states = np.zeros((n, len(black)), bool)
 	keep: set[tuple[int, int]] = set()
 	info: dict = {}
 	assert _name_starts(keyed, states, rows, 4, info, keep, black)
 	assert pieces[2] == [(100, 160, False), (160, 230, True)], info
-	assert pieces[3] == [(400, 470, False)], info  # moved down to its bottom; the sliver gone
-	assert [a for a, _, _ in pieces[5]] == [600, 660], info
+	assert pieces[3] == [(400, 470, False), (2000, 2060, False)], info  # moved down; the sliver gone
+	assert [a for a, _, _ in pieces[5]] == [600, 660, 1795], info
+	assert pieces[4] == [(900, 960, False)], info
 	assert pieces[6] == [(1150, 1253, False), (1253, 1350, True)], info
 	assert pieces[1] == [(1488, 1560, False)], info
 	assert (2, 160) in keep and (5, 660) in keep  # the key lights may not join them again
