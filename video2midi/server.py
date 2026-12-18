@@ -444,7 +444,8 @@ def result_json(job: Job) -> dict:
 			}
 			for n in result.notes
 		],
-		'doubts': DOUBTS,  # what each reason in a note's 'doubt' means
+		# what each reason in a note's 'doubt' means, and what to check in the video
+		'doubts': {k: {'why': why, 'check': check} for k, (why, check) in DOUBTS.items()},
 		'edits': len(job.undo),  # fixes made by hand since the conversion (each can be undone)
 		'keyboard': {'low': keys[0].note, 'high': keys[-1].note, 'low_name': keys[0].name, 'high_name': keys[-1].name},
 		'tempo': {

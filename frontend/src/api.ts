@@ -143,7 +143,7 @@ export interface Result {
   video_offset: number; // where the file starts in the video: the intro before the first note is trimmed off
   tracks: Track[];
   notes: NoteOut[];
-  doubts?: Record<string, string>; // what each reason a note may be wrong means
+  doubts?: Record<string, { why: string; check: string }>; // what each reason a note may be wrong means, and what to check
   edits?: number; // fixes made by hand since the conversion
   keyboard: { low: number; high: number; low_name: string; high_name: string };
   tempo: { bpm: number; offset: number; map: TempoPoint[]; bars?: BarStart[] };

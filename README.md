@@ -80,8 +80,9 @@ it in your browser. Videos stay on your computer.
    are short but right. On the reference videos these few percent of the notes hold most
    of the mistakes (all of Avatar's flagged ones; Undertale, with none, gets 6 flags).
 
-   **Fixing notes.** Click an outline (◀ ▶ also pick the note they go to) and use the
-   buttons under the picture: *Looks right* (`K`) clears the amber flag and goes on to the next note to check, *Delete*,
+   **Fixing notes.** Click an outline (◀ ▶ also pick the note they go to; Esc or a click
+   away from the notes lets go) and use the buttons under the picture, which stay put
+   (those that don't apply are greyed out): *Looks right* (`K`) clears the amber flag and goes on to the next note to check, *Delete*,
    *✂ Split…* (`S`) then a click on the note splits it there (at the break in the bar
    nearest the click, when the picture shows one), *Split at the line* splits it at the
    dashed line where the bars meet the keys, *Join with next* (`J`) makes one note of it

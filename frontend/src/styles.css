@@ -325,10 +325,13 @@ kbd { font: 600 12px var(--font); padding: 1px 5px; border: 1px solid var(--line
 .compare-view { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 .compare-view .peek-label { position: absolute; left: 50%; top: 10px; transform: translateX(-50%); padding: 3px 10px; border-radius: 999px; background: rgba(0, 0, 0, .65); color: #fff; font-size: 12.5px; pointer-events: none; }
 .compare-view .mnote.sel rect:last-child { stroke-width: 3; }
-.fixbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 8px 0 4px; min-height: 36px; }
-.fixbar .what { margin-right: 4px; }
-.fixbar .doubt { color: #c98400; }
+.fixbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 8px 0 0; }
 .fixbar .spacer { flex: 1; }
+.fixbar button.on { box-shadow: inset 0 0 0 2px var(--playhead); }
+.fixbar .undo { min-width: 11ch; }
+.fix-info { min-height: 2.6em; font-size: 14px; }
+.fix-info p { margin: 2px 0; }
+.fix-info .doubt { color: #c98400; }
 .compare-view { position: relative; background: #000; border-radius: calc(var(--radius) - 2px); overflow: hidden; border: var(--border-w) solid var(--card-border); }
 .compare-view svg { display: block; width: 100%; max-height: 62vh; }
 .compare-view .mnote { cursor: pointer; }

@@ -529,14 +529,20 @@ def detect(roll: Roll, kb: Keyboard, settings: Settings, info: dict | None = Non
 	return notes
 
 
-DOUBTS = {
-	'label': 'found only by the name printed on it: its bar hardly shows',
-	'light': 'found only by its key lighting up: its bar hardly shows',
-	'split': 'cut from the note before it where the key went dark',
-	'joined': 'two bars joined into one note because the key stayed lit',
-	'short': 'shorter than two frames of the video',
-	'faint': 'its bar is faint',
-	'unlit': 'its key hardly lights up while it plays',
+DOUBTS = {  # why a note may be wrong, and what to look for in the video
+	'label': ('Its bar is hard to see: it was found from the letter printed on it.', 'Is there really a bar here?'),
+	'light': ('No bar was seen: it was found because its key lit up.', 'Does the video really play this note?'),
+	'split': (
+		"Split from the note before it, because the key's light blinked off between them.",
+		'Should the two be one long note?',
+	),
+	'joined': (
+		'Made from two bars: the key stayed lit across the gap between them.',
+		'Does the bar have a gap? Then split it there.',
+	),
+	'short': ('Very short: under two frames of the video.', 'Is it a real note?'),
+	'faint': ('Its bar is faint.', 'Is it a real note?'),
+	'unlit': ('Its key hardly lit up while it played.', 'Does the video really play this note?'),
 }
 DOUBT_SHORT = 2.0  # frames of the video
 DOUBT_FAINT = 0.4  # a bar's typical certainty (0-1) below which it is faint

@@ -107,7 +107,12 @@ export default function CompareView({ jobId, res, time, duration, playing, color
     () => res.notes.map((note, i) => ({ note, i })).filter(({ note }) => note.doubt?.length).sort((a, b) => a.note.start - b.note.start),
     [res.notes],
   );
-  const why = (note: NoteOut) => (note.doubt ?? []).map((d) => res.doubts?.[d] ?? d).join("; ");
+  // why the detector was unsure of a note, then the question to answer by looking at the video
+  const why = (note: NoteOut) => {
+    const said = (note.doubt ?? []).map((d) => res.doubts?.[d]).filter((x): x is { why: string; check: string } => !!x);
+    if (!said.length) return "";
+    return [...said.map((x) => x.why), said[0].check].join(" ");
+  };
 
   // what to draw: the notes as they stand in the frame shown
   const n = shown?.n ?? want;
@@ -317,7 +322,7 @@ export default function CompareView({ jobId, res, time, duration, playing, color
       else if (k === ".") step(1);
       else if (k === "o" || k === "O") setOutlines((x) => !x);
       else if ((k === "n" || k === "N") && doubtful.length) jump(k === "n" ? 1 : -1);
-      else if (k === "a" || k === "A") setAdding((x) => !x);
+      else if (k === "a" || k === "A") { setAdding((x) => !x); setSel(null); }
       else if (k === "Escape") { if (cutting) setCutting(false); else { setSel(null); setAdding(false); } }
       else if (!selected) return;
       else if (k === "Delete" || k === "Backspace") fix("delete");
@@ -353,7 +358,7 @@ export default function CompareView({ jobId, res, time, duration, playing, color
   const label = (note: NoteOut) => `${noteName(note.pitch)}${res.tracks.length > 1 ? ` · ${hand(note)}` : ""}`;
   const tip = (note: NoteOut) =>
     `${label(note)} · starts ${fmtTime(note.start)} · ${(note.end - note.start).toFixed(2)} s long` +
-    (note.doubt?.length ? `\nWorth checking: ${why(note)}` : "") +
+    (note.doubt?.length ? `\n${why(note)}` : "") +
     "\nClick to fix it; double-click to go to the frame it starts in";
 
   const doubtTimes = useMemo(() => doubtful.map(({ note }) => note.start), [doubtful]);
@@ -374,7 +379,7 @@ export default function CompareView({ jobId, res, time, duration, playing, color
         onContextMenu={(e) => { if (peek || peeked.current) e.preventDefault(); }}>
         <svg ref={svgRef} viewBox={`0 ${y0} ${W} ${y1 - y0}`} style={{ aspectRatio: `${W} / ${y1 - y0}` }} role="img"
           aria-label={`Frame ${n} of the video with ${bars.length} MIDI notes drawn over it`}
-          onClick={(e) => { if (adding) addAt(e.clientX, e.clientY); else if (cutting) cutAt(e.clientX, e.clientY); }}
+          onClick={(e) => { if (adding) addAt(e.clientX, e.clientY); else if (cutting) cutAt(e.clientX, e.clientY); else setSel(null); }}
           onMouseMove={(e) => { if (cutting) setCutY(toSvg(e.clientX, e.clientY)?.y ?? null); }}
           onMouseLeave={() => setCutY(null)}>
           <rect x={0} y={y0} width={W} height={y1 - y0} fill="#000" />
@@ -438,49 +443,37 @@ export default function CompareView({ jobId, res, time, duration, playing, color
         </label>
       </div>
 
-      <div className="fixbar" aria-live="polite">
+      {/* the buttons never move: the ones that don't apply are greyed out, and the text is under them */}
+      <div className="fixbar">
+        <button type="button" disabled={busy || !selected?.doubt?.length} onClick={approve}
+          title="The note is right as it is: clear its flag and go on to the next note to check (K)">✓ Looks right</button>
+        <button type="button" disabled={busy || !selected} onClick={() => fix("delete")} title="Remove this note (Delete)">Delete</button>
+        <button type="button" disabled={busy || !selected} aria-pressed={cutting} className={cutting ? "on" : ""}
+          onClick={() => { setCutting((x) => !x); setCutY(null); }} title="Then click the note where it should split (S)">✂ Split…</button>
+        <button type="button" disabled={busy || !inside} onClick={() => fix("split")}
+          title="Split the note at the dashed line; step the video until the break is on the line">Split at the line</button>
+        <button type="button" disabled={busy || !selected} onClick={() => fix("join")} title="Make one note of this and the next note of the same key (J)">Join with next</button>
+        <button type="button" disabled={busy || !selected || tf >= selected.end - 0.02} onClick={() => fix("start")} title="Start the note at the dashed line ([)">Start at the line</button>
+        <button type="button" disabled={busy || !selected || tf <= selected.start + 0.02} onClick={() => fix("end")} title="End the note at the dashed line (])">End at the line</button>
+        <span className="spacer" />
+        <button type="button" disabled={busy} aria-pressed={adding} className={adding ? "on" : ""}
+          onClick={() => { setAdding((x) => !x); setSel(null); }} title="Then click the bar of a note the MIDI missed (A)">+ Add a missed note</button>
+        <button type="button" className="undo" disabled={busy || !res.edits} onClick={() => edit({ op: "undo" })} title="Take back the last fix (Ctrl+Z)">
+          ↶ Undo{res.edits ? ` (${res.edits})` : ""}
+        </button>
+      </div>
+      <div className="fix-info" aria-live="polite">
         {cutting && selected ? (
-          <>
-            <span className="what">Click on the picked note where it should split. It splits at the break in the bar nearest your click, if the picture shows one.</span>
-            <span className="spacer" />
-            <button type="button" onClick={() => { setCutting(false); setCutY(null); }}>Cancel</button>
-          </>
+          <p>Click the note where it should split. It splits at the gap in the bar nearest your click, if the video shows one. Esc to cancel.</p>
         ) : adding ? (
-          <>
-            <span className="what">Click a bar the MIDI missed (one with no outline). Its start and end are read from the picture, best with the whole bar above the dashed line; adjust them after if they are off.</span>
-            <span className="spacer" />
-            <button type="button" onClick={() => setAdding(false)}>Cancel</button>
-          </>
+          <p>Click the bar of a note the MIDI missed (a bar with no outline). Its length is read from the video, best with the whole bar above the dashed line. Esc to cancel.</p>
         ) : selected ? (
           <>
-            <span className="what">
-              <b>{label(selected)}</b> · {fmtTime(selected.start)}–{fmtTime(selected.end)} ({(selected.end - selected.start).toFixed(2)} s)
-              {selected.doubt?.length ? <span className="doubt"> · {why(selected)}</span> : null}
-            </span>
-            {selected.doubt?.length ? (
-              <button type="button" disabled={busy} onClick={approve} title="The note is right as it is; go on to the next one to check (K)">✓ Looks right</button>
-            ) : null}
-            <button type="button" disabled={busy} onClick={() => fix("delete")} title="Remove this note (Delete)">Delete</button>
-            <button type="button" disabled={busy} onClick={() => { setCutting(true); setCutY(null); }}
-              title="Then click the note where it should split (S)">✂ Split…</button>
-            <button type="button" disabled={busy || !inside} onClick={() => fix("split")}
-              title={inside ? "Two notes: the second struck at the dashed line" : "Step the video until the break is at the dashed line"}>Split at the line</button>
-            <button type="button" disabled={busy} onClick={() => fix("join")} title="One note with the next note of this key (J)">Join with next</button>
-            <button type="button" disabled={busy || tf >= selected.end - 0.02} onClick={() => fix("start")} title="Start the note at the dashed line ([)">Start at the line</button>
-            <button type="button" disabled={busy || tf <= selected.start + 0.02} onClick={() => fix("end")} title="End the note at the dashed line (])">End at the line</button>
-            <button type="button" onClick={() => setSel(null)} title="Esc">Done</button>
+            <p><b>{label(selected)}</b> · {fmtTime(selected.start)}–{fmtTime(selected.end)} ({(selected.end - selected.start).toFixed(2)} s)</p>
+            {selected.doubt?.length ? <p className="doubt">{why(selected)}</p> : null}
           </>
         ) : (
-          <>
-            <span className="what muted">Click an outline to fix that note.</span>
-            <span className="spacer" />
-            <button type="button" onClick={() => { setAdding(true); setSel(null); }} title="Then click its bar (A)">+ Add a missed note</button>
-          </>
-        )}
-        {(res.edits ?? 0) > 0 && (
-          <button type="button" disabled={busy} onClick={() => edit({ op: "undo" })} title="Take back the last fix (Ctrl+Z)">
-            ↶ Undo ({res.edits})
-          </button>
+          <p className="muted">Click a note's outline to fix it. Esc, or a click away from the notes, lets go of it.</p>
         )}
       </div>
       {editError && <p className="notice err">{editError}</p>}
