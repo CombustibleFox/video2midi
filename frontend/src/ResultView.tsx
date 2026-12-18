@@ -35,6 +35,7 @@ export default function ResultView({ jobId, themeId, onAdjust, onReset }: Props)
   const [zoom, setZoom] = useState(80);
   const player = useRef<Player | null>(null);
   const [pref, setPref] = useStored("v2m.videoColors", { on: false });
+  const [tab, setTab] = useState<"video" | "roll">("video"); // the video with the notes over it comes first
 
   useEffect(() => {
     getResult(jobId)
@@ -171,7 +172,7 @@ export default function ResultView({ jobId, themeId, onAdjust, onReset }: Props)
                 {t.name}
               </button>
             ))}
-            <label className="inline" title="Draw the piano roll in the note colours seen in the video">
+            <label className="inline" title="Draw the notes in the colours seen in the video">
               <input type="checkbox" checked={pref.on} onChange={(e) => setPref({ on: e.target.checked })} /> Video colours
             </label>
             <label className="inline">Speed
@@ -180,21 +181,30 @@ export default function ResultView({ jobId, themeId, onAdjust, onReset }: Props)
               </select>
             </label>
           </div>
-          <PianoRoll notes={res.notes} duration={duration} time={time} zoom={zoom} colors={colors} muted={muted} onSeek={seek} tempo={res.tempo.map} bars={res.tempo.bars}
-            redraw={themeId} jumpTo={Math.max(0, first - 1)} />
-          <div className="roll-tools">
-            <label className="inline">Zoom
-              <input type="range" min={20} max={240} value={zoom} onChange={(e) => setZoom(Number(e.target.value))} />
-            </label>
-            <span className="muted small">Lines mark the beats and bars written to the file · Click the roll to jump · Space plays/pauses · ←/→ skip 2 s</span>
+          <div className="view-tabs" role="tablist" aria-label="How to see the notes">
+            <button type="button" role="tab" aria-selected={tab === "video"} className={tab === "video" ? "on" : ""} onClick={() => setTab("video")}
+              title="The video with your MIDI's notes drawn over it, to check and fix them">Video</button>
+            <button type="button" role="tab" aria-selected={tab === "roll"} className={tab === "roll" ? "on" : ""} onClick={() => setTab("roll")}
+              title="All the notes as a piano roll, with the beats and bars written to the file">Piano roll</button>
           </div>
+          {tab === "video" ? (
+            <CompareView jobId={jobId} res={res} time={time} duration={duration} playing={playing} colors={colors} onSeek={seek}
+              onEdited={(r) => { setPlaying(false); setRes(r); }} />
+          ) : (
+            <>
+              <PianoRoll notes={res.notes} duration={duration} time={time} zoom={zoom} colors={colors} muted={muted} onSeek={seek} tempo={res.tempo.map} bars={res.tempo.bars}
+                redraw={themeId} jumpTo={Math.max(0, first - 1)} />
+              <div className="roll-tools">
+                <label className="inline">Zoom
+                  <input type="range" min={20} max={240} value={zoom} onChange={(e) => setZoom(Number(e.target.value))} />
+                </label>
+                <span className="muted small">Lines mark the beats and bars written to the file · Click the roll to jump · Space plays/pauses · ←/→ skip 2 s</span>
+              </div>
+            </>
+          )}
         </>
       ) : (
         <p className="notice err">No notes were found. Go back and check the keyboard, or raise the sensitivity under More options.</p>
-      )}
-
-      {res.notes.length > 0 && (
-        <CompareView jobId={jobId} res={res} time={time} playing={playing} colors={colors} onSeek={seek} onEdited={(r) => { setPlaying(false); setRes(r); }} />
       )}
 
       <div className="row">

@@ -1,13 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { editNotes, NoteEdit, NoteOut, Result, viewFrameUrl } from "./api";
 import { fmtTime, noteName } from "./notes";
-import { useStored } from "./storage";
 
 interface Props {
   jobId: string;
   res: Result;
-  /** The piano roll's playhead, in seconds of the MIDI file. */
+  /** The playhead, in seconds of the MIDI file. */
   time: number;
+  /** Seconds of the MIDI file: where its last note ends. */
+  duration: number;
   playing: boolean;
   /** Track colours, as values. */
   colors: string[];
@@ -39,11 +40,10 @@ function background(data: ImageData, rows: number): number[] {
   return best.sum.map((v) => v / Math.max(1, best.n));
 }
 
-export default function CompareView({ jobId, res, time, playing, colors, onSeek, onEdited }: Props) {
+export default function CompareView({ jobId, res, time, duration, playing, colors, onSeek, onEdited }: Props) {
   const view = res.view;
   const fps = view.fps;
   const offset = res.video_offset;
-  const [open, setOpen] = useStored("v2m.compareOpen", { on: true });
   const [outlines, setOutlines] = useState(true);
   const [shown, setShown] = useState<{ n: number; src: string } | null>(null);
   const [loading, setLoading] = useState(false);
@@ -67,7 +67,7 @@ export default function CompareView({ jobId, res, time, playing, colors, onSeek,
   const inFlight = useRef<number | null>(null);
   const tag = `${y0}-${y1}-${W}`;
   useEffect(() => {
-    if (!open.on || inFlight.current !== null) return;
+    if (inFlight.current !== null) return;
     if (shown && shown.n === want) return;
     const load = (n: number) => {
       inFlight.current = n;
@@ -90,7 +90,7 @@ export default function CompareView({ jobId, res, time, playing, colors, onSeek,
       img.src = src;
     };
     load(want);
-  }, [want, open.on, jobId, tag, shown, lastFrame]);
+  }, [want, jobId, tag, shown, lastFrame]);
 
   const byPitch = useMemo(() => new Map(view.keys.map((k) => [k.pitch, k])), [view.keys]);
 
@@ -238,7 +238,6 @@ export default function CompareView({ jobId, res, time, playing, colors, onSeek,
     onSeek(m / fps - offset + 1e-4);
   };
   useEffect(() => {
-    if (!open.on) return;
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement;
       if (/^(INPUT|SELECT|TEXTAREA)$/.test(el.tagName)) return;
@@ -289,125 +288,147 @@ export default function CompareView({ jobId, res, time, playing, colors, onSeek,
     (note.doubt?.length ? `\nWorth checking: ${why(note)}` : "") +
     "\nClick to fix it; double-click to go to the frame it starts in";
 
+  const doubtTimes = useMemo(() => doubtful.map(({ note }) => note.start), [doubtful]);
+
   return (
-    <details className="clipbox compare" open={open.on} onToggle={(e) => setOpen({ on: (e.target as HTMLDetailsElement).open })}>
-      <summary>Compare with the video</summary>
-      {open.on && (
-        <>
-          <ul className="compare-help">
-            <li>The picture is the video at the playhead. Your MIDI's notes are drawn on it as <b>outlines</b> that fall with the video's bars.</li>
-            <li><span className="good">Bar inside an outline</span>: the note is right. <span className="bad">Bar with no outline</span>: the MIDI missed it. <span className="bad">Empty outline</span>: the MIDI has a note the video doesn't.</li>
-            <li>Pick a moment by clicking the piano roll, or step through the video with the buttons (or the <kbd>,</kbd> and <kbd>.</kbd> keys). <kbd>O</kbd> hides the outlines to see the video underneath.</li>
-            {doubtful.length > 0 && (
-              <li><span className="doubt">Dashed amber outline</span>: a note the detector was unsure of. The ◀ ▶ buttons (or <kbd>N</kbd> and <kbd>Shift</kbd>+<kbd>N</kbd>) go from one to the next; hover it to see why.</li>
-            )}
-            <li><b>To fix a note</b>, click its outline and use the buttons under the picture. Splitting and moving an end work at the dashed line where the bars meet the keys: step the video until the place is on the line. To add a missed note, press <b>Add a missed note</b> and click its bar.</li>
-          </ul>
-
-          <div className="compare-tools">
-            <button type="button" onClick={() => step(-Math.round(fps))} title="One second back">−1 s</button>
-            <button type="button" onClick={() => step(-1)} title="One frame back (,)">◀ Frame</button>
-            <span className="clock" aria-live="polite">
-              {fmtTime(Math.max(0, tf))} · frame {n}{loading && <span className="muted"> · loading…</span>}
-            </span>
-            <button type="button" onClick={() => step(1)} title="One frame on (.)">Frame ▶</button>
-            <button type="button" onClick={() => step(Math.round(fps))} title="One second on">+1 s</button>
-            <span className="spacer" />
-            {doubtful.length > 0 ? (
-              <span className="doubt-nav" title="Notes the detector was unsure of, drawn dashed in amber (N / Shift+N)">
-                <button type="button" onClick={() => jump(-1)}>◀</button>
-                <span>
-                  {atDoubt >= 0 ? `Note to check ${atDoubt + 1} of ${doubtful.length}` : `${doubtful.length} notes to check`}
-                </span>
-                <button type="button" onClick={() => jump(1)}>▶</button>
-              </span>
-            ) : res.notes.some((x) => x.doubt) === false && (res.edits ?? 0) > 0 ? (
-              <span className="doubt-nav done">✓ All checked</span>
-            ) : null}
-            <label className="inline" title="Draw the MIDI notes over the video (O)">
-              <input type="checkbox" checked={outlines} onChange={(e) => setOutlines(e.target.checked)} /> Show MIDI notes
-            </label>
-          </div>
-
-          <div className={"compare-view" + (playing ? " playing" : "") + (adding ? " adding" : "")}>
-            <svg ref={svgRef} viewBox={`0 ${y0} ${W} ${y1 - y0}`} style={{ aspectRatio: `${W} / ${y1 - y0}` }} role="img"
-              aria-label={`Frame ${n} of the video with ${bars.length} MIDI notes drawn over it`}
-              onClick={(e) => { if (adding) addAt(e.clientX, e.clientY); }}>
-              <rect x={0} y={y0} width={W} height={y1 - y0} fill="#000" />
-              {shown && <image href={shown.src} x={0} y={y0} width={W} height={y1 - y0} preserveAspectRatio="none" />}
-              {outlines && (
-                <g>
-                  {held.map(({ note, i }) => {
-                    const k = byPitch.get(note.pitch)!;
-                    const [a, b] = k.black ? view.black_rows : view.white_rows;
-                    return <rect key={`k${i}`} x={k.x0} y={a} width={k.x1 - k.x0} height={b - a} fill={color(note)} opacity={0.55} />;
-                  })}
-                  {bars.map(({ note, i, x, w, top, bottom }) => (
-                    <g key={i} className={"mnote" + (i === sel ? " sel" : "")}
-                      onClick={(e) => { if (adding) return; e.stopPropagation(); setSel(i); setEditError(null); }}
-                      onDoubleClick={() => onSeek(note.start + 1e-4)}>
-                      <title>{tip(note)}</title>
-                      <rect x={x} y={top} width={w} height={bottom - top} fill="transparent" stroke="#000" strokeWidth={5} opacity={0.6} vectorEffect="non-scaling-stroke" />
-                      <rect x={x} y={top} width={w} height={bottom - top} fill="transparent" stroke={color(note)} strokeWidth={2.5} vectorEffect="non-scaling-stroke" />
-                      {note.doubt?.length ? (
-                        <rect x={x - 3} y={top - 3} width={w + 6} height={bottom - top + 6} fill="transparent" stroke="#ffb020" strokeWidth={2.5} strokeDasharray="7 4" vectorEffect="non-scaling-stroke" />
-                      ) : null}
-                      {i === sel && (
-                        <rect x={x - 6} y={top - 6} width={w + 12} height={bottom - top + 12} fill="transparent" stroke="#fff" strokeWidth={3} vectorEffect="non-scaling-stroke" />
-                      )}
-                    </g>
-                  ))}
-                  <line x1={0} x2={W} y1={view.hit} y2={view.hit} stroke="#fff" strokeOpacity={0.35} strokeDasharray="6 6" vectorEffect="non-scaling-stroke" />
+    <section className="compare" aria-label="Your MIDI over the video">
+      <div className={"compare-view" + (playing ? " playing" : "") + (adding ? " adding" : "")}>
+        <svg ref={svgRef} viewBox={`0 ${y0} ${W} ${y1 - y0}`} style={{ aspectRatio: `${W} / ${y1 - y0}` }} role="img"
+          aria-label={`Frame ${n} of the video with ${bars.length} MIDI notes drawn over it`}
+          onClick={(e) => { if (adding) addAt(e.clientX, e.clientY); }}>
+          <rect x={0} y={y0} width={W} height={y1 - y0} fill="#000" />
+          {shown && <image href={shown.src} x={0} y={y0} width={W} height={y1 - y0} preserveAspectRatio="none" />}
+          {outlines && (
+            <g>
+              {held.map(({ note, i }) => {
+                const k = byPitch.get(note.pitch)!;
+                const [a, b] = k.black ? view.black_rows : view.white_rows;
+                return <rect key={`k${i}`} x={k.x0} y={a} width={k.x1 - k.x0} height={b - a} fill={color(note)} opacity={0.55} />;
+              })}
+              {bars.map(({ note, i, x, w, top, bottom }) => (
+                <g key={i} className={"mnote" + (i === sel ? " sel" : "")}
+                  onClick={(e) => { if (adding) return; e.stopPropagation(); setSel(i); setEditError(null); }}
+                  onDoubleClick={() => onSeek(note.start + 1e-4)}>
+                  <title>{tip(note)}</title>
+                  <rect x={x} y={top} width={w} height={bottom - top} fill="transparent" stroke="#000" strokeWidth={5} opacity={0.6} vectorEffect="non-scaling-stroke" />
+                  <rect x={x} y={top} width={w} height={bottom - top} fill="transparent" stroke={color(note)} strokeWidth={2.5} vectorEffect="non-scaling-stroke" />
+                  {note.doubt?.length ? (
+                    <rect x={x - 3} y={top - 3} width={w + 6} height={bottom - top + 6} fill="transparent" stroke="#ffb020" strokeWidth={2.5} strokeDasharray="7 4" vectorEffect="non-scaling-stroke" />
+                  ) : null}
+                  {i === sel && (
+                    <rect x={x - 6} y={top - 6} width={w + 12} height={bottom - top + 12} fill="transparent" stroke="#fff" strokeWidth={3} vectorEffect="non-scaling-stroke" />
+                  )}
                 </g>
-              )}
-            </svg>
-            {failed && <p className="notice err compare-failed">{failed}</p>}
-          </div>
+              ))}
+              <line x1={0} x2={W} y1={view.hit} y2={view.hit} stroke="#fff" strokeOpacity={0.35} strokeDasharray="6 6" vectorEffect="non-scaling-stroke" />
+            </g>
+          )}
+        </svg>
+        {failed && <p className="notice err compare-failed">{failed}</p>}
+      </div>
 
-          <div className="fixbar" aria-live="polite">
-            {adding ? (
-              <>
-                <span className="what">Click a bar the MIDI missed (one with no outline). Its start and end are read from the picture, best with the whole bar above the dashed line; adjust them after if they are off.</span>
-                <span className="spacer" />
-                <button type="button" onClick={() => setAdding(false)}>Cancel</button>
-              </>
-            ) : selected ? (
-              <>
-                <span className="what">
-                  <b>{label(selected)}</b> · {fmtTime(selected.start)}–{fmtTime(selected.end)} ({(selected.end - selected.start).toFixed(2)} s)
-                  {selected.doubt?.length ? <span className="doubt"> · {why(selected)}</span> : null}
-                </span>
-                {selected.doubt?.length ? (
-                  <button type="button" disabled={busy} onClick={() => fix("ok")} title="The note is right as it is (K)">✓ Looks right</button>
-                ) : null}
-                <button type="button" disabled={busy} onClick={() => fix("delete")} title="Remove this note (Delete)">Delete</button>
-                <button type="button" disabled={busy || !inside} onClick={() => fix("split")}
-                  title={inside ? "Two notes: the second struck at the dashed line (S)" : "Step the video until the break is at the dashed line"}>Split at the line</button>
-                <button type="button" disabled={busy} onClick={() => fix("join")} title="One note with the next note of this key (J)">Join with next</button>
-                <button type="button" disabled={busy || tf >= selected.end - 0.02} onClick={() => fix("start")} title="Start the note at the dashed line ([)">Start at the line</button>
-                <button type="button" disabled={busy || tf <= selected.start + 0.02} onClick={() => fix("end")} title="End the note at the dashed line (])">End at the line</button>
-                <button type="button" onClick={() => setSel(null)} title="Esc">Done</button>
-              </>
-            ) : (
-              <>
-                <span className="what muted">Click an outline to fix that note.</span>
-                <span className="spacer" />
-                <button type="button" onClick={() => { setAdding(true); setSel(null); }} title="Then click its bar (A)">+ Add a missed note</button>
-              </>
-            )}
-            {(res.edits ?? 0) > 0 && (
-              <button type="button" disabled={busy} onClick={() => edit({ op: "undo" })} title="Take back the last fix (Ctrl+Z)">
-                ↶ Undo ({res.edits})
-              </button>
-            )}
-          </div>
-          {editError && <p className="notice err">{editError}</p>}
-          {hint && !editError && <p className="notice">{hint}</p>}
-          <p className="muted small">
-            Filled keys: what the MIDI plays at this moment. Dashed line: where the bars meet the keys. Fixes change the MIDI file you download; keys: <kbd>K</kbd> looks right, <kbd>Delete</kbd>, <kbd>S</kbd> split, <kbd>J</kbd> join, <kbd>[</kbd> <kbd>]</kbd> start/end at the line, <kbd>A</kbd> add, <kbd>Ctrl</kbd>+<kbd>Z</kbd> undo.
-          </p>
-        </>
-      )}
-    </details>
+      <Timeline duration={duration} time={tf} marks={doubtTimes} onSeek={onSeek} />
+      <div className="compare-tools">
+        <button type="button" onClick={() => step(-Math.round(fps))} title="One second back">−1 s</button>
+        <button type="button" onClick={() => step(-1)} title="One frame back (,)">◀ Frame</button>
+        <span className="clock" aria-live="polite">
+          {fmtTime(Math.max(0, tf))} · frame {n}{loading && <span className="muted"> · loading…</span>}
+        </span>
+        <button type="button" onClick={() => step(1)} title="One frame on (.)">Frame ▶</button>
+        <button type="button" onClick={() => step(Math.round(fps))} title="One second on">+1 s</button>
+        <span className="spacer" />
+        {doubtful.length > 0 ? (
+          <span className="doubt-nav" title="Notes the detector was unsure of, drawn dashed in amber (N / Shift+N)">
+            <button type="button" onClick={() => jump(-1)}>◀</button>
+            <span>
+              {atDoubt >= 0 ? `Note to check ${atDoubt + 1} of ${doubtful.length}` : `${doubtful.length} notes to check`}
+            </span>
+            <button type="button" onClick={() => jump(1)}>▶</button>
+          </span>
+        ) : res.notes.some((x) => x.doubt) === false && (res.edits ?? 0) > 0 ? (
+          <span className="doubt-nav done">✓ All checked</span>
+        ) : null}
+        <label className="inline" title="Draw the MIDI notes over the video (O)">
+          <input type="checkbox" checked={outlines} onChange={(e) => setOutlines(e.target.checked)} /> Show MIDI notes
+        </label>
+      </div>
+
+      <div className="fixbar" aria-live="polite">
+        {adding ? (
+          <>
+            <span className="what">Click a bar the MIDI missed (one with no outline). Its start and end are read from the picture, best with the whole bar above the dashed line; adjust them after if they are off.</span>
+            <span className="spacer" />
+            <button type="button" onClick={() => setAdding(false)}>Cancel</button>
+          </>
+        ) : selected ? (
+          <>
+            <span className="what">
+              <b>{label(selected)}</b> · {fmtTime(selected.start)}–{fmtTime(selected.end)} ({(selected.end - selected.start).toFixed(2)} s)
+              {selected.doubt?.length ? <span className="doubt"> · {why(selected)}</span> : null}
+            </span>
+            {selected.doubt?.length ? (
+              <button type="button" disabled={busy} onClick={() => fix("ok")} title="The note is right as it is (K)">✓ Looks right</button>
+            ) : null}
+            <button type="button" disabled={busy} onClick={() => fix("delete")} title="Remove this note (Delete)">Delete</button>
+            <button type="button" disabled={busy || !inside} onClick={() => fix("split")}
+              title={inside ? "Two notes: the second struck at the dashed line (S)" : "Step the video until the break is at the dashed line"}>Split at the line</button>
+            <button type="button" disabled={busy} onClick={() => fix("join")} title="One note with the next note of this key (J)">Join with next</button>
+            <button type="button" disabled={busy || tf >= selected.end - 0.02} onClick={() => fix("start")} title="Start the note at the dashed line ([)">Start at the line</button>
+            <button type="button" disabled={busy || tf <= selected.start + 0.02} onClick={() => fix("end")} title="End the note at the dashed line (])">End at the line</button>
+            <button type="button" onClick={() => setSel(null)} title="Esc">Done</button>
+          </>
+        ) : (
+          <>
+            <span className="what muted">Click an outline to fix that note.</span>
+            <span className="spacer" />
+            <button type="button" onClick={() => { setAdding(true); setSel(null); }} title="Then click its bar (A)">+ Add a missed note</button>
+          </>
+        )}
+        {(res.edits ?? 0) > 0 && (
+          <button type="button" disabled={busy} onClick={() => edit({ op: "undo" })} title="Take back the last fix (Ctrl+Z)">
+            ↶ Undo ({res.edits})
+          </button>
+        )}
+      </div>
+      {editError && <p className="notice err">{editError}</p>}
+      {hint && !editError && <p className="notice">{hint}</p>}
+      <details className="howto">
+        <summary>How to read this</summary>
+        <ul className="compare-help">
+          <li>The picture is the video at the playhead. Your MIDI's notes are drawn on it as <b>outlines</b> that fall with the video's bars.</li>
+          <li><span className="good">Bar inside an outline</span>: the note is right. <span className="bad">Bar with no outline</span>: the MIDI missed it. <span className="bad">Empty outline</span>: the MIDI has a note the video doesn't.</li>
+          <li>Play it, drag the timeline under the picture, or step through the video with the buttons (or the <kbd>,</kbd> and <kbd>.</kbd> keys). <kbd>Space</kbd> plays and pauses, <kbd>←</kbd> <kbd>→</kbd> skip 2 seconds. <kbd>O</kbd> hides the outlines to see the video underneath.</li>
+          {doubtful.length > 0 && (
+            <li><span className="doubt">Dashed amber outline</span>: a note the detector was unsure of. The ◀ ▶ buttons (or <kbd>N</kbd> and <kbd>Shift</kbd>+<kbd>N</kbd>) go from one to the next; hover it to see why.</li>
+          )}
+          <li>Filled keys: what the MIDI plays at this moment. Dashed line: where the bars meet the keys.</li>
+          <li><b>To fix a note</b>, click its outline and use the buttons under the picture. Splitting and moving an end work at the dashed line where the bars meet the keys: step the video until the place is on the line. To add a missed note, press <b>Add a missed note</b> and click its bar. Fixes change the MIDI file you download. Keys: <kbd>K</kbd> looks right, <kbd>Delete</kbd>, <kbd>S</kbd> split, <kbd>J</kbd> join, <kbd>[</kbd> <kbd>]</kbd> start/end at the line, <kbd>A</kbd> add, <kbd>Ctrl</kbd>+<kbd>Z</kbd> undo.</li>
+        </ul>
+      </details>
+    </section>
+  );
+}
+
+/** The whole piece: click or drag to go anywhere; amber ticks are the notes to check. */
+function Timeline({ duration, time, marks, onSeek }: { duration: number; time: number; marks: number[]; onSeek: (t: number) => void }) {
+  const bar = useRef<HTMLDivElement>(null);
+  const [hover, setHover] = useState<number | null>(null);
+  const span = Math.max(duration, 1e-3);
+  const at = (clientX: number) => {
+    const r = bar.current!.getBoundingClientRect();
+    return Math.min(1, Math.max(0, (clientX - r.left) / r.width)) * span;
+  };
+  const pct = (t: number) => `${(Math.min(Math.max(t, 0), span) / span) * 100}%`;
+  return (
+    <div ref={bar} className="timeline" role="slider" tabIndex={-1} aria-label="Where in the piece"
+      aria-valuemin={0} aria-valuemax={Math.round(span)} aria-valuenow={Math.round(Math.max(0, time))} aria-valuetext={fmtTime(Math.max(0, time))}
+      onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); onSeek(at(e.clientX)); }}
+      onPointerMove={(e) => { setHover(at(e.clientX)); if (e.currentTarget.hasPointerCapture(e.pointerId)) onSeek(at(e.clientX)); }}
+      onPointerLeave={() => setHover(null)}>
+      <div className="played" style={{ width: pct(time) }} />
+      {marks.map((t, i) => <span key={i} className="mark" style={{ left: pct(t) }} />)}
+      <div className="head" style={{ left: pct(time) }} />
+      {hover !== null && <span className="tip" style={{ left: pct(hover) }}>{fmtTime(hover)}</span>}
+    </div>
   );
 }

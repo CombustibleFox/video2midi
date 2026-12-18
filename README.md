@@ -57,19 +57,20 @@ it in your browser. Videos stay on your computer.
    video, with how fast it is reading and roughly how long is left. It is a quick first
    pass; the finished notes are worked out once the whole video is read. Untick *Live
    preview* to hide it.
-3. **Result.** A piano roll with playback (Space plays and pauses, ←/→ skip 2 seconds),
-   beat and bar lines from the tempo written to the file, a button per track to hear it on
-   its own, and downloads of the whole MIDI file or of a single track. Files are named
-   after the video. Like the MIDI file, the roll starts at the first note: the intro before
+3. **Result.** Playback (Space plays and pauses, ←/→ skip 2 seconds), a button per track
+   to hear it on its own, and two views: *Video*, shown first (below), and *Piano roll*,
+   with beat and bar lines from the tempo written to the file. Download the whole MIDI
+   file or a single track; files are named after the video. Like the MIDI file, the roll starts at the first note: the intro before
    it is trimmed off (untick *Start the file at the first note* to keep it). *Adjust and
    convert again* goes back to step 2 with everything kept.
 
-   *Compare with the video*, under the roll, shows the video at the playhead with the
-   MIDI file's notes drawn over it as outlines that fall with the video's own bars. A bar
-   inside an outline is a note the file got right; a bar with no outline is a missed note;
+   *Video* shows the video at the playhead with the MIDI file's notes drawn over it as
+   outlines that fall with the video's own bars. A bar inside an outline is a note the file got right; a bar with no outline is a missed note;
    an empty outline is an extra one. Keys the file plays at that moment are filled in.
-   Step a frame at a time with the buttons or the `,` and `.` keys; `O` hides the
-   outlines. Hover an outline to see its note; double-click it to go to the frame it starts in.
+   The timeline under the picture covers the whole piece (amber ticks are notes to
+   check): click or drag it to go anywhere. Step a frame at a time with the buttons or the
+   `,` and `.` keys; `O` hides the outlines. Hover an outline to see its note;
+   double-click it to go to the frame it starts in.
    Notes the detector was unsure of get a dashed amber outline, and ◀ ▶ (or `N` and
    `Shift+N`) step from one to the next; hovering one says why: found only by its key
    lighting up or by its printed name, split or joined by the key's light, shorter than
