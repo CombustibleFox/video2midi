@@ -15,6 +15,10 @@ interface Props {
   onSeek: (t: number) => void;
   /** After a fix by hand: the result as it now stands. */
   onEdited: (res: Result) => void;
+  /** Play or pause (Space). */
+  onPlay: () => void;
+  /** Back to the first note. */
+  onRewind: () => void;
 }
 
 /**
@@ -42,7 +46,7 @@ function background(data: ImageData, rows: number): number[] {
   return best.sum.map((v) => v / Math.max(1, best.n));
 }
 
-export default function CompareView({ jobId, res, time, duration, playing, colors, onSeek, onEdited }: Props) {
+export default function CompareView({ jobId, res, time, duration, playing, colors, onSeek, onEdited, onPlay, onRewind }: Props) {
   const view = res.view;
   const fps = view.fps;
   const offset = res.video_offset;
@@ -419,6 +423,8 @@ export default function CompareView({ jobId, res, time, duration, playing, color
 
       <Timeline duration={duration} time={tf} marks={doubtTimes} onSeek={onSeek} />
       <div className="compare-tools">
+        <button type="button" className="primary play" onClick={onPlay} aria-label={playing ? "Pause" : "Play"} title="Space">{playing ? "⏸ Pause" : "▶ Play"}</button>
+        <button type="button" onClick={onRewind} aria-label="Back to the first note" title="Back to the first note (Home)">⏮</button>
         <button type="button" onClick={() => step(-Math.round(fps))} title="One second back">−1 s</button>
         <button type="button" onClick={() => step(-1)} title="One frame back (,)">◀ Frame</button>
         <span className="clock" aria-live="polite">

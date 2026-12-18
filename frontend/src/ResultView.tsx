@@ -162,8 +162,12 @@ export default function ResultView({ jobId, themeId, onAdjust, onReset }: Props)
       {res.notes.length > 0 ? (
         <>
           <div className="transport">
-            <button className="primary" onClick={toggle} aria-label={playing ? "Pause" : "Play"}>{playing ? "⏸ Pause" : "▶ Play"}</button>
-            <button onClick={() => seek(Math.max(0, first - 1))} aria-label="Back to the first note">⏮</button>
+            {tab === "roll" && ( // on the Video tab they sit with the frame and fix buttons
+              <>
+                <button className="primary play" onClick={toggle} aria-label={playing ? "Pause" : "Play"}>{playing ? "⏸ Pause" : "▶ Play"}</button>
+                <button onClick={() => seek(Math.max(0, first - 1))} aria-label="Back to the first note">⏮</button>
+              </>
+            )}
             <span className="clock" aria-live="off">{fmtTime(time)} / {fmtTime(duration)}</span>
             <span className="spacer" />
             {tracks.length > 1 && tracks.map((t, i) => (
@@ -189,7 +193,7 @@ export default function ResultView({ jobId, themeId, onAdjust, onReset }: Props)
           </div>
           {tab === "video" ? (
             <CompareView jobId={jobId} res={res} time={time} duration={duration} playing={playing} colors={colors} onSeek={seek}
-              onEdited={(r) => { setPlaying(false); setRes(r); }} />
+              onEdited={(r) => { setPlaying(false); setRes(r); }} onPlay={toggle} onRewind={() => seek(Math.max(0, first - 1))} />
           ) : (
             <>
               <PianoRoll notes={res.notes} duration={duration} time={time} zoom={zoom} colors={colors} muted={muted} onSeek={seek} tempo={res.tempo.map} bars={res.tempo.bars}
