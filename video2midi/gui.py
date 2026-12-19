@@ -23,6 +23,7 @@ from .cli import VIDEO_EXTS, parse_time
 from .convert import Cancelled, Options, Result, convert, locate_keyboard
 from .debug import draw_keyboard, draw_piano_roll
 from .keyboard import KeyboardNotFoundError, parse_note
+from .memory import release
 from .notes import Settings
 from .video import Video
 
@@ -353,6 +354,7 @@ class App:
 							image = np.median(np.stack(frames), axis=0).astype(np.uint8)
 			except OSError as e:
 				error = str(e)
+			release()
 			self.events.put(('keyboard', item.iid, kb, image, error))
 
 		threading.Thread(target=work, daemon=True).start()
@@ -557,6 +559,8 @@ class App:
 				except Exception as e:
 					self.events.put(('log', f'{item.name}: unexpected error: {e!r}'))
 					self.events.put(('status', item.iid, 'Failed'))
+				finally:
+					release()
 			self.events.put(('finished',))
 
 		self.worker = threading.Thread(target=work, daemon=True)

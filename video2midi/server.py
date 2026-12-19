@@ -50,6 +50,7 @@ from .media import (
 	update_ytdlp,
 	ytdlp_version,
 )
+from .memory import release
 from .midi import write_midi
 from .notes import DOUBTS, Note, Settings
 from .preview import LivePreview
@@ -182,6 +183,8 @@ class Jobs:
 			if job.frames is not None:
 				job.frames.close()
 			shutil.rmtree(job.dir, ignore_errors=True)  # local videos opened by path live elsewhere
+			if not job.working:  # (a step still under way lets go when it stops)
+				release()
 
 	def busy(self) -> bool:
 		return any(j.working for j in self.items.values())
@@ -217,6 +220,13 @@ def prepare(job: Job) -> None:
 
 
 def search_keyboard(job: Job) -> None:
+	try:
+		_search_keyboard(job)
+	finally:
+		release()
+
+
+def _search_keyboard(job: Job) -> None:
 	job.update(status='finding', progress=0.0, message='Looking for the keyboard', error='')
 	try:
 		with Video(job.video) as video:
@@ -247,6 +257,13 @@ def search_keyboard(job: Job) -> None:
 
 
 def convert_job(job: Job, options: Options) -> None:
+	try:
+		_convert_job(job, options)
+	finally:
+		release()
+
+
+def _convert_job(job: Job, options: Options) -> None:
 	job.cancel.clear()
 	job.log = []
 	output = os.path.join(job.dir, 'output.mid')

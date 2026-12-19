@@ -11,7 +11,7 @@ from __future__ import annotations
 import os
 import threading
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 import cv2
@@ -22,6 +22,7 @@ from .video import Video
 
 if TYPE_CHECKING:
 	from collections.abc import Callable
+	from typing import Any
 
 SAMPLES = 40
 DEBUG = False
@@ -78,36 +79,43 @@ RUN = 10  # frames read at each sample time
 @dataclass
 class _Run:
 	t: float
-	frames: list[np.ndarray]
-	edges: list[np.ndarray] = field(default_factory=list)  # of each frame, rows 0 to the keyboard (see _add_edges)
+	edges: list[np.ndarray]  # of each frame, rows 0 to the keyboard (see _edges)
 
 
-def _sample_runs(video: Video, start: float, end: float, count: int, tick: Callable[[], None] = lambda: None) -> list[_Run]:
-	"""Runs of frames at `count` times spread between start and end, calling tick after each.
-	Each worker takes every WORKERS-th time with its own copy of the video: going to a time
-	decodes from the key frame before it, which is most of the work."""
-	times = [float(t) for t in np.linspace(start, end, count + 2)[1:-1]]
+def _sample(
+	video: Video,
+	times: list[float],
+	count: int,
+	keep: Callable[[float, list[np.ndarray]], Any],
+	tick: Callable[[], None] = lambda: None,
+) -> list:
+	"""keep(t, frames) of `count` frames from each time (left out where the video ends first, or
+	keep gives None), calling tick after each. Each worker takes every WORKERS-th time with its
+	own copy of the video: going to a time decodes from the key frame before it, which is most
+	of the work. Only what keep makes of the frames is held: a full picture is several MB."""
 
-	def read(part: int) -> list[tuple[int, _Run]]:
+	def read(part: int) -> list[tuple[int, Any]]:
 		out = []
 		with Video(video.path) as own:
 			for i in range(part, len(times), WORKERS):
-				frames = own.run(times[i], RUN)
+				frames = own.run(times[i], count)
+				kept = None if frames is None else keep(times[i], frames)
 				tick()
-				if frames is not None:
-					out.append((i, _Run(times[i], frames)))
+				if kept is not None:
+					out.append((i, kept))
 		return out
 
 	if WORKERS == 1:
 		found = []
 		for i, t in enumerate(times):
-			frames = video.run(t, RUN)
+			frames = video.run(t, count)
+			kept = None if frames is None else keep(t, frames)
 			tick()
-			if frames is not None:
-				found.append((i, _Run(t, frames)))
+			if kept is not None:
+				found.append((i, kept))
 	else:
 		found = [x for part in _parallel(read, list(range(WORKERS))) for x in part]
-	return [run for _, run in sorted(found, key=lambda x: x[0])]
+	return [kept for _, kept in sorted(found, key=lambda x: x[0])]
 
 
 def _support(kb: Keyboard, image: np.ndarray, frames: list[np.ndarray]) -> np.ndarray:
@@ -212,24 +220,13 @@ class _Motion:
 	dt: float  # seconds between them
 
 
-def _add_edges(runs: list[_Run], background: np.ndarray, top: int, width: float) -> None:
-	"""Work out the edges (see _edges) of every frame once, for all the rows above the keys:
-	those of any rows y0 to y1 are rows y0 to y1 - 1 of these."""
-
-	def edges(run: _Run) -> list[np.ndarray]:
-		return [_edges(f, background, 0, top, width) for f in run.frames]
-
-	for run, e in zip(runs, _parallel(edges, runs)):
-		run.edges = e
-
-
-def _distinct(run: _Run, y0: int, y1: int, fps: float) -> list[tuple[float, np.ndarray, np.ndarray]]:
-	"""The frames of a run whose content changed since the frame before: (time, frame, edges
-	of rows y0 to y1). Videos made at a lower frame rate than they are stored at repeat
-	frames, and a repeat shows an earlier moment than its time says."""
+def _distinct(run: _Run, y0: int, y1: int, fps: float) -> list[tuple[float, np.ndarray]]:
+	"""The frames of a run whose content changed since the frame before: (time, edges of rows
+	y0 to y1). Videos made at a lower frame rate than they are stored at repeat frames, and a
+	repeat shows an earlier moment than its time says."""
 	out = []
 	prev = None
-	for i, (f, full) in enumerate(zip(run.frames, run.edges)):
+	for i, full in enumerate(run.edges):
 		e = full[y0 : y1 - 1]
 		if prev is not None:
 			# new content when a fair number of rows changed, measured against each row's own
@@ -238,7 +235,7 @@ def _distinct(run: _Run, y0: int, y1: int, fps: float) -> list[tuple[float, np.n
 			energy = (np.abs(e) + np.abs(prev)).mean(axis=1)
 			moved = (change > 0.25 * energy) & (energy > 0.05)
 			if moved.mean() > 0.01:
-				out.append((run.t + i / fps, f, e))
+				out.append((run.t + i / fps, e))
 		prev = e
 	return out
 
@@ -291,7 +288,7 @@ def _speed(runs: list[_Run], y0: int, y1: int, fps: float, tick: Callable[[], No
 		ds = _distinct(run, y0, y1, fps)
 		if len(ds) < 2:
 			return None
-		(ta, _, ea), (tb, _, eb) = ds[0], ds[1]
+		(ta, ea), (tb, eb) = ds[0], ds[1]
 		ea, eb = _moving_rows(ea, eb)
 		scale = float(np.abs(ea).mean() + np.abs(eb).mean())
 		if scale < 0.02:
@@ -318,7 +315,7 @@ def _speed(runs: list[_Run], y0: int, y1: int, fps: float, tick: Callable[[], No
 	# refine over the longest span of each run, where a fraction of a pixel per frame adds up
 
 	def refine(span: tuple) -> float | None:
-		(ta, _, fa), (tb, _, fb) = span
+		(ta, fa), (tb, fb) = span
 		dt = tb - ta
 		if dt <= 0:
 			return None
@@ -357,7 +354,7 @@ def _band(runs: list[_Run], top: int, v: float, fps: float) -> tuple[int, int]:
 		ds = _distinct(run, 0, top, fps)
 		if len(ds) < 2:
 			continue
-		(ta, _, ea), (tb, _, eb) = ds[0], ds[-1]
+		(ta, ea), (tb, eb) = ds[0], ds[-1]
 		s = v * (tb - ta)
 		k = int(np.floor(s))
 		f = s - k
@@ -435,17 +432,27 @@ def analyse(
 		start, end = 0.0, video.duration
 	# shares of the time each step takes, about the same for most videos
 	steps = _Progress(progress)
-	runs = _sample_runs(video, start, end, SAMPLES, steps.part(0.35, SAMPLES))
-	if not runs:
+	times = [float(t) for t in np.linspace(start, end, SAMPLES + 2)[1:-1]]
+	# the keyboard from one frame at each time, then runs of frames there, each frame kept only
+	# as its edges above the keys (going to a time twice costs less than holding every frame)
+	firsts = _sample(video, times, 1, lambda t, frames: (t, frames[0]), steps.part(0.2, SAMPLES))
+	if not firsts:
 		msg = 'could not read any frames'
 		raise KeyboardNotFoundError(msg)
-	kb, clean, signature = _locate([r.frames[0] for r in runs], rows)
-	steps.part(0.25)()
-	runs = [r for r in runs if shows_keyboard(r.frames[0], kb, signature) and shows_keyboard(r.frames[-1], kb, signature)]
+	kb, clean, signature = _locate([f for _, f in firsts], rows)
+	times = [t for t, _ in firsts]
+	del firsts
+	steps.part(0.2)()
 	fps = video.fps
 	top = kb.top
-	_add_edges(runs, clean, top, 0.8 * kb.white_width)
-	steps.part(0.05)()
+	width = 0.8 * kb.white_width
+
+	def edges(t: float, frames: list[np.ndarray]) -> _Run | None:
+		if not (shows_keyboard(frames[0], kb, signature) and shows_keyboard(frames[-1], kb, signature)):
+			return None
+		return _Run(t, [_edges(f, clean, 0, top, width) for f in frames])
+
+	runs = _sample(video, times, RUN, edges, steps.part(0.25, len(times)))
 	# first guess at the speed from everything above the keys, then the rows that move with it
 	v, clarity = _speed(runs, int(top * 0.05), int(top * 0.97), fps, steps.part(0.2, len(runs)))
 	y0 = y1 = 0

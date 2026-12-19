@@ -32,6 +32,7 @@ if TYPE_CHECKING:
 
 CELLS = 8  # cells across each white key
 SLOTS = 32  # looks kept per moment of the roll
+FLUSH_ROWS = 64  # roll rows finished at once
 
 
 @dataclass
@@ -176,15 +177,20 @@ class RollBuilder:
 		np.add.at(self.filled, slot, take.astype(np.int64))
 
 	def _flush(self, upto: int) -> None:
-		"""Finish every roll row before `upto` (exclusive)."""
+		"""Finish every roll row before `upto` (exclusive), a few at a time: the looks of many
+		rows at once in floats take much memory."""
 		if self.done_upto is None or upto <= self.done_upto:
 			return
-		rows = np.arange(self.done_upto, upto)
-		if len(rows) > self.size:  # a long gap (frames skipped): rows nobody saw
-			gap = len(rows) - self.size
+		gap = upto - self.done_upto - self.size
+		if gap > 0:  # a long gap (frames skipped): rows nobody saw
 			self.out_colors.append(np.zeros((gap, self.ncells, 3), np.uint8))
 			self.out_counts.append(np.zeros(gap, np.int64))
-			rows = rows[gap:]
+			self.done_upto += gap
+		while upto > self.done_upto:
+			self._flush_some(min(upto, self.done_upto + FLUSH_ROWS))
+
+	def _flush_some(self, upto: int) -> None:
+		rows = np.arange(self.done_upto, upto)
 		slots = rows % self.size
 		filled = np.minimum(self.filled[slots], SLOTS)
 		data = self.buf[slots].astype(np.float32)  # (rows, SLOTS, strips, 3)

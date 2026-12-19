@@ -52,27 +52,31 @@ class Settings:
 
 def to_lab(bgr: np.ndarray) -> np.ndarray:
 	shape = bgr.shape
-	flat = (bgr.reshape(-1, 1, 3).astype(np.float32) / 255).astype(np.float32)
-	return cv2.cvtColor(flat, cv2.COLOR_BGR2LAB).reshape(shape)
+	flat = bgr.reshape(-1, 1, 3).astype(np.float32)
+	np.divide(flat, 255, out=flat)
+	return cv2.cvtColor(flat, cv2.COLOR_BGR2LAB, dst=flat).reshape(shape)
 
 
-def _background(lab: np.ndarray, rows_per_window: int) -> np.ndarray:
-	"""The colour behind the bars, for every cell of the roll.
+BLOCK = 4096  # rows of the roll worked on at once, where a whole roll's worth would take much memory
+
+
+def _from_background(lab: np.ndarray, rows_per_window: int) -> np.ndarray:
+	"""How far each cell of the roll is from the colour behind the bars there, (rows, cells).
 
 	At any moment most keys are not playing, so the median across all cells of a row is the
 	background there, however it changes over time. On top of that each cell gets its own
 	steady offset (lines drawn behind the bars, vignettes, a picture that differs across the
 	roll), learnt over windows of the roll from the rows where that cell looks like background:
-	a key held most of the time would otherwise make its own bar look like background."""
+	a key held most of the time would otherwise make its own bar look like background. Worked
+	out a block of rows at a time: the whole roll in colour takes several times its own memory."""
 	n = len(lab)
-	row = np.median(lab, axis=1, keepdims=True)  # (rows, 1, 3)
-	diff = lab - row
-	near = np.linalg.norm(diff, axis=2) < 12  # (rows, cells): looks like the row's background
+	row = np.concatenate([np.median(lab[i : i + BLOCK], axis=1, keepdims=True) for i in range(0, n, BLOCK)])
 	starts = np.arange(0, n, max(1, rows_per_window // 2))
 	centres, offs = [], []
 	for s in starts:
 		a, b = max(0, s - rows_per_window // 2), min(n, s + rows_per_window // 2)
-		d, m = diff[a:b:2], near[a:b:2]
+		d = lab[a:b:2] - row[a:b:2]
+		m = np.linalg.norm(d, axis=2) < 12  # looks like the row's background
 		cnt = m.sum(axis=0)
 		masked = np.where(m[..., None], d, np.nan)
 		with warnings.catch_warnings():
@@ -81,13 +85,20 @@ def _background(lab: np.ndarray, rows_per_window: int) -> np.ndarray:
 		off[cnt < 5] = 0
 		offs.append(np.nan_to_num(off))
 		centres.append((a + b) / 2)
+	out = np.empty(lab.shape[:2], np.float32 if len(offs) == 1 else np.float64)
 	if len(offs) == 1:
-		return row + offs[0][None]
+		for i in range(0, n, BLOCK):
+			out[i : i + BLOCK] = np.linalg.norm(lab[i : i + BLOCK] - (row[i : i + BLOCK] + offs[0][None]), axis=2)
+		return out
 	centres = np.array(centres)
 	offs = np.stack(offs)
-	idx = np.clip(np.searchsorted(centres, np.arange(n)) - 1, 0, len(centres) - 2)
-	w = np.clip((np.arange(n) - centres[idx]) / np.maximum(centres[idx + 1] - centres[idx], 1e-6), 0, 1)[:, None, None]
-	return row + offs[idx] * (1 - w) + offs[idx + 1] * w
+	for i in range(0, n, BLOCK):
+		r = np.arange(i, min(n, i + BLOCK))
+		idx = np.clip(np.searchsorted(centres, r) - 1, 0, len(centres) - 2)
+		w = np.clip((r - centres[idx]) / np.maximum(centres[idx + 1] - centres[idx], 1e-6), 0, 1)[:, None, None]
+		bg = row[r] + offs[idx] * (1 - w) + offs[idx + 1] * w
+		out[r] = np.linalg.norm(lab[r] - bg, axis=2)
+	return out
 
 
 def _threshold(d: np.ndarray, sensitivity: float) -> float:
@@ -224,6 +235,9 @@ class _Explainer:
 	def solve(self, p: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
 		"""(states (rows, keys) bool, cost (rows,))."""
 		n = len(p)
+		if n > BLOCK:  # rows are explained one by one: a block at a time takes less memory
+			parts = [self.solve(p[i : i + BLOCK]) for i in range(0, n, BLOCK)]
+			return np.concatenate([s for s, _ in parts]), np.concatenate([c for _, c in parts])
 		u1 = self.only_sq[None, :] - 2 * (p @ self.only) + self.price[None, :]  # key on, its own cells
 		ca = self.pa_sq[None, :] - 2 * (p @ self.pa)  # k on, k+1 off, shared cells
 		cb = self.pb_sq[None, :] - 2 * (p @ self.pb)  # k off, k+1 on
@@ -424,14 +438,16 @@ def detect(roll: Roll, kb: Keyboard, settings: Settings, info: dict | None = Non
 		return []
 	lab = to_lab(roll.colors)  # (rows, cells, 3)
 	window = int(max(200, 12.0 / roll.step))
-	bg = _background(lab, window)
-	d = np.linalg.norm(lab - bg, axis=2)  # (rows, cells)
+	d = _from_background(lab, window)  # (rows, cells)
 	d[roll.counts < 3] = 0
 	base = _threshold(d, 1.0)
 	thr = base / max(settings.sensitivity, 0.2)
 	info['threshold'] = round(thr, 1)
 	# sensitivity moves where a bar begins; how fast it becomes certain follows the bars' contrast
-	p = np.clip((d - 0.5 * thr) / base, 0, 1).astype(np.float32)
+	scaled = d - 0.5 * thr  # (one copy: a roll's worth of distances is large)
+	scaled /= base
+	p = np.clip(scaled, 0, 1, out=scaled).astype(np.float32)
+	del scaled
 	halo = _halo(lab, d, CELLS)
 	filled = _fill_outlines(p, CELLS, info)
 	halo &= filled <= p  # the dark inside of an outlined bar is not a glow

@@ -165,7 +165,8 @@ bars closely, they help tell repeated notes apart (step 6).
 3. **Measure the fall.** Runs of consecutive frames from across the video are compared
    to find how fast the bars fall, in pixels per second, and which band of rows above the
    keyboard moves rigidly with them (the rows of sparks, glow, hands, logos and text
-   that stay put are left out).
+   that stay put are left out). Each frame is kept only as the edges of what moves above
+   the keys: hundreds of whole frames would take gigabytes.
 4. **Rebuild the piano roll.** A pixel *d* rows above the keys in the frame shown at time
    *t* shows what reaches the keys at *t + d / speed*. So every row of the band, in every
    frame, is a look at some moment of the music, and each moment is seen in dozens of
@@ -236,6 +237,10 @@ bars closely, they help tell repeated notes apart (step 6).
    (if the ends all fall the same fraction of a step early, as in music written on a
    grid), so a video made from a MIDI file gives back its notes and lengths exactly. The
    file starts on the bar line of the first note (the intro is dropped).
+
+The big steps work through the video and the roll a block at a time, and memory is handed
+back to the system after each conversion, so converting one video after another in the
+same window does not pile up memory: a 3½-minute 1080p video peaks at about 1.2 GB.
 
 ## Pitch
 

@@ -245,3 +245,9 @@ def test_gui_finds_keyboard_and_converts(tmp_path) -> None:
 		assert os.path.exists(tmp_path / 'clip.mid')
 	finally:
 		root.destroy()
+
+
+def test_memory_is_handed_back_after_a_step() -> None:
+	from video2midi.memory import release
+
+	release()  # whatever the platform, it must not fail
