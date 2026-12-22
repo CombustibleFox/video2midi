@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { editNotes, NoteEdit, NoteOut, Result, viewFrameUrl } from "./api";
+import { frameOf } from "./prepare";
 import { fmtTime, noteName } from "./notes";
 import { IconAlign, IconCheck, IconEnd, IconEye, IconEyeOff, IconFlag, IconFrameBack, IconFrameFwd, IconHelp, IconJoin, IconNext, IconPause, IconPlay, IconPlus, IconPrev, IconScissors, IconStart, IconToStart, IconTrash, IconUndo } from "./Icons";
 
@@ -90,7 +91,7 @@ export default function CompareView({ jobId, res, time, duration, playing, color
   const [hint, setHint] = useState<string | null>(null);
 
   const lastFrame = view.frames > 0 ? view.frames - 1 : Infinity;
-  const frameAt = (t: number) => Math.min(lastFrame, Math.max(0, Math.round((t + offset) * fps)));
+  const frameAt = (t: number) => frameOf(res, t);
   const want = frameAt(time);
   const [y0, y1] = view.rows;
   const W = view.width;
@@ -100,7 +101,6 @@ export default function CompareView({ jobId, res, time, duration, playing, color
   const wanted = useRef(want);
   wanted.current = want;
   const inFlight = useRef<number | null>(null);
-  const tag = `${y0}-${y1}-${W}`;
   useEffect(() => {
     if (inFlight.current !== null) return;
     if (shown && shown.n === want) return;
@@ -108,14 +108,14 @@ export default function CompareView({ jobId, res, time, duration, playing, color
       inFlight.current = n;
       setLoading(true);
       const img = new Image();
-      const src = viewFrameUrl(jobId, n, tag);
+      const src = viewFrameUrl(jobId, n, view);
       img.onload = () => {
         inFlight.current = null;
         setLoading(false);
         setFailed(null);
         setShown({ n, src });
         if (wanted.current !== n) load(wanted.current);
-        else if (n + 1 <= lastFrame) new Image().src = viewFrameUrl(jobId, n + 1, tag); // the next step is likely forward
+        else if (n + 1 <= lastFrame) new Image().src = viewFrameUrl(jobId, n + 1, view); // the next step is likely forward
       };
       img.onerror = () => {
         inFlight.current = null;
@@ -125,7 +125,7 @@ export default function CompareView({ jobId, res, time, duration, playing, color
       img.src = src;
     };
     load(want);
-  }, [want, jobId, tag, shown, lastFrame]);
+  }, [want, jobId, y0, y1, W, shown, lastFrame]);
 
   const byPitch = useMemo(() => new Map(view.keys.map((k) => [k.pitch, k])), [view.keys]);
 

@@ -335,3 +335,24 @@ def test_clips_keep_the_sound(tmp_path) -> None:
 		check=True,
 	).stdout.split()
 	assert streams.count('video') == 1 and streams.count('audio') == 1
+
+
+def test_steps_of_a_conversion(server, tmp_path, monkeypatch) -> None:
+	video = tmp_path / 'v.mp4'
+	scene = Scene(duration=4.0)
+	scene.notes = random_notes(scene, 15)
+	render(scene, str(video))
+	_, job = call(server, 'POST', '/api/jobs', video.read_bytes(), {'X-Filename': 'v.mp4'})
+	wait(server, job['id'], {'ready'})
+	seen = []
+	update = server_module.Job.update
+
+	def note(self, **changes) -> None:
+		if 'status' in changes:
+			seen.append(changes['status'])
+		update(self, **changes)
+
+	monkeypatch.setattr(server_module.Job, 'update', note)
+	call(server, 'POST', f'/api/jobs/{job["id"]}/convert', {})
+	wait(server, job['id'], {'done'})
+	assert seen == ['reading', 'detecting', 'finishing', 'done']

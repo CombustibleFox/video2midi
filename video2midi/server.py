@@ -6,7 +6,8 @@ has a folder of its own (see projects.py): converted ones are kept, with the fix
 made by hand, until they are deleted on the page; the rest go when the server stops.
 
 A video goes through these states: downloading (links only), finding (the
-keyboard), ready, reading (every frame), detecting (notes), done. From ready or
+keyboard), ready, reading (every frame), detecting (notes),
+finishing (hands, tempo and saving), done. From ready or
 done the keyboard can be searched again and the video converted again.
 `ready` means the keyboard search finished, whether or not a keyboard was found.
 """
@@ -66,7 +67,7 @@ if TYPE_CHECKING:
 
 UI_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'ui')
 DEFAULT_PORT = 8732
-WORKING = ('queued', 'downloading', 'finding', 'reading', 'detecting')
+WORKING = ('queued', 'downloading', 'finding', 'reading', 'detecting', 'finishing')
 LEFTOVER = 2 * 86400.0  # seconds after which the folder of a video that was never converted is a leftover
 MAX_UPLOAD = 16 * 1024**3
 VIEW_WIDTH = 1280  # pixels: frames for the comparison view are shrunk to this width at most
@@ -349,7 +350,7 @@ def _convert_job(job: Job, options: Options, wanted: dict) -> None:
 		if job.cancel.is_set():
 			raise Cancelled
 		if fraction >= 1:
-			job.update(status='detecting', progress=1.0, message='Finding the notes and writing the MIDI file')
+			job.update(status='detecting', progress=1.0, message='Finding the notes')
 		else:
 			job.update(progress=fraction)
 
@@ -363,6 +364,7 @@ def _convert_job(job: Job, options: Options, wanted: dict) -> None:
 			progress=progress,
 			keyboard=(job.keyboard, job.image),
 			live=job.live,
+			notes_found=lambda: job.update(status='finishing', message='Preparing the result'),
 		)
 	except Cancelled:
 		if job.live is not None:

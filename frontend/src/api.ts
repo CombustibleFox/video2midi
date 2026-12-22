@@ -34,8 +34,8 @@ export const DEFAULT_OPTIONS: Options = {
   pedal: false,
 };
 
-export type Status = "queued" | "downloading" | "finding" | "ready" | "reading" | "detecting" | "done" | "error";
-export const WORKING: Status[] = ["queued", "downloading", "finding", "reading", "detecting"];
+export type Status = "queued" | "downloading" | "finding" | "ready" | "reading" | "detecting" | "finishing" | "done" | "error";
+export const WORKING: Status[] = ["queued", "downloading", "finding", "reading", "detecting", "finishing"];
 
 export interface JobState {
   id: string;
@@ -267,7 +267,7 @@ export const clipUrl = (id: string, start: number, duration: number) => `api/job
 export const videoUrl = (id: string) => `api/jobs/${id}/video`;
 export const frameUrl = (id: string, t: number) => `api/jobs/${id}/frame?t=${t}`;
 /** Frame N of the video, cut to the view's rows; `tag` tells cuts of different results apart. */
-export const viewFrameUrl = (id: string, n: number, tag: string) => `api/jobs/${id}/view/${n}.jpg?c=${tag}`;
+export const viewFrameUrl = (id: string, n: number, { rows, width }: Result["view"]) => `api/jobs/${id}/view/${n}.jpg?c=${rows[0]}-${rows[1]}-${width}`;
 
 /** Download a file from the server and hand it to the browser as a save-as. */
 export async function downloadFile(url: string, filename: string): Promise<void> {
