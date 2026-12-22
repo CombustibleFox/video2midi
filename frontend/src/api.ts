@@ -119,6 +119,15 @@ export interface LiveState {
   reading: boolean;
 }
 
+/** What to draw over the live picture, in its pixels. */
+export interface LiveMarks {
+  width: number;
+  height: number;
+  line: number; // row where the bars meet the keys
+  bars: [x0: number, x1: number, y0: number, y1: number, atKeys: boolean][];
+  keys: [x0: number, x1: number, y0: number, y1: number, name: string][]; // the ones being reached
+}
+
 /** How to draw the result over frames of the video (GET api/jobs/{id}/view/N.jpg). Rows and x are pixels of the video.
  * A note sounding from s to e (video time) shows in the frame at video time t from row hit - (s - t) * speed up to hit - (e - t) * speed. */
 export interface ViewInfo {
@@ -215,7 +224,13 @@ export const convertJob = (id: string, options: Options, octaveShift: number) =>
   call<JobState>("POST", `api/jobs/${id}/convert`, { ...options, octave_shift: octaveShift });
 export const cancelJob = (id: string) => call<JobState>("POST", `api/jobs/${id}/cancel`);
 export const getLive = (id: string) => call<LiveState>("GET", `api/jobs/${id}/live`);
-export const liveFrameUrl = (id: string, frame: number) => `api/jobs/${id}/live.jpg?f=${frame}`;
+
+/** The frame being read, with what was found in it. */
+export async function getLivePicture(id: string, frame: number): Promise<{ picture: Blob; marks: LiveMarks }> {
+  const r = await fetch(`api/jobs/${id}/live.jpg?f=${frame}`);
+  if (!r.ok) throw new Error(r.statusText);
+  return { picture: await r.blob(), marks: JSON.parse(r.headers.get("X-Marks")!) };
+}
 export const getResult = (id: string) => call<Result>("GET", `api/jobs/${id}/result`);
 
 /** A fix by hand: ok, delete, split {at}, join, set {start, end}, add {pitch, start, end, track}, or undo. */

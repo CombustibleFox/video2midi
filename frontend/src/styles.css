@@ -184,9 +184,16 @@ button.link { background: none; border: 0; padding: 0; color: var(--accent); tex
 .stages { display: flex; flex-wrap: wrap; gap: 6px 14px; list-style: none; padding: 0; margin: 0; color: var(--muted); font-size: 13px; }
 .stages .now { color: var(--text); font-weight: 700; } .stages .done { color: var(--ok); }
 .live { display: flex; flex-direction: column; gap: 8px; }
-.live-frame { display: grid; place-items: center; height: 320px; background: #000; border-radius: calc(var(--radius) - 2px); overflow: hidden;
-  border: var(--border-w) solid var(--card-border); }
-.live-frame img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.live-frame { position: relative; width: 100%; margin: 0 auto; border-radius: calc(var(--radius) - 2px); overflow: hidden; }
+.live-frame img { width: 100%; display: block; }
+.live-frame svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.live-frame rect, .live-frame line { fill: none; vector-effect: non-scaling-stroke; }
+.live-frame .line { stroke: #fff; stroke-dasharray: 6 5; opacity: .6; }
+.live-frame .bar rect { stroke: var(--accent); stroke-width: 2; }
+.live-frame .bar .edge { stroke: #000; stroke-width: 4; opacity: .7; }
+.live-frame .bar.at-keys rect:not(.edge) { stroke: #fff; fill: var(--accent); fill-opacity: .6; }
+.live-frame .key rect { fill: var(--accent); stroke: #fff; stroke-width: 1.5; }
+.live-frame .key text { fill: var(--accent-text); font-family: var(--mono); font-weight: 700; dominant-baseline: central; }
 .live-stats b { color: var(--text); }
 
 /* ---------- Detection step ---------- */

@@ -978,10 +978,11 @@ class Handler(BaseHTTPRequestHandler):
 
 	def api_live_frame(self, jid: str) -> None:
 		live = self._job(jid).live
-		data = live.jpeg() if live is not None else None
-		if data is None:
+		picture = live.picture() if live is not None else None
+		if picture is None:
 			raise ApiError(409, 'No frame has been read yet.')
-		self._send(data, 'image/jpeg')
+		# what to draw over it goes along, so the two always belong together
+		self._send(picture[0], 'image/jpeg', headers={'X-Marks': json.dumps(picture[1], separators=(',', ':'))})
 
 	def api_result(self, jid: str) -> None:
 		job = self._job(jid)
