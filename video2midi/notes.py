@@ -200,15 +200,17 @@ def _halo(lab: np.ndarray, d: np.ndarray, reach: int, ratio: float = 0.8, apart:
 			[_halo(lab[i : i + 4096], d[i : i + 4096], reach, ratio, apart, min_run) for i in range(0, n, 4096)]
 		)
 	best = d.copy()
-	col = lab.copy()
+	lit_by = np.tile(np.arange(nc, dtype=np.int32), (n, 1))  # the cell each one's strongest is
 	for s in range(1, reach + 1):
 		for sh in (s, -s):
 			src = slice(max(0, -sh), nc - max(0, sh))
 			dst = slice(max(0, sh), nc - max(0, -sh))
 			better = d[:, src] > best[:, dst]
-			best[:, dst] = np.where(better, d[:, src], best[:, dst])
-			col[:, dst] = np.where(better[..., None], lab[:, src], col[:, dst])
-	halo = (d < ratio * best) & (np.linalg.norm(lab - col, axis=2) > apart)
+			np.copyto(best[:, dst], d[:, src], where=better)
+			np.copyto(lit_by[:, dst], np.arange(nc, dtype=np.int32)[None, src], where=better)
+	halo = d < ratio * best
+	r, c = np.nonzero(halo)
+	halo[r, c] = np.linalg.norm(lab[r, c] - lab[r, lit_by[r, c]], axis=1) > apart
 	# the outline between two bars and the strokes of a letter on a bar are a cell or two wide;
 	# a glow fills the gap between bars, most of a key
 	if min_run > 1:
@@ -281,33 +283,31 @@ class _Explainer:
 		if n > BLOCK:  # rows are explained one by one: a block at a time takes less memory
 			parts = [self.solve(p[i : i + BLOCK]) for i in range(0, n, BLOCK)]
 			return np.concatenate([s for s, _ in parts]), np.concatenate([c for _, c in parts])
-		u1 = self.only_sq[None, :] - 2 * (p @ self.only) + self.price[None, :]  # key on, its own cells
-		ca = self.pa_sq[None, :] - 2 * (p @ self.pa)  # k on, k+1 off, shared cells
-		cb = self.pb_sq[None, :] - 2 * (p @ self.pb)  # k off, k+1 on
-		cm = self.pm_sq[None, :] - 2 * (p @ self.pm)  # both on
+		# a key per row here, so each step below works along memory
+		u1 = self.only_sq[:, None] - 2 * (p @ self.only).T + self.price[:, None]  # key on, its own cells
+		ca = self.pa_sq[:, None] - 2 * (p @ self.pa).T  # k on, k+1 off, shared cells
+		cb = self.pb_sq[:, None] - 2 * (p @ self.pb).T  # k off, k+1 on
+		cm = self.pm_sq[:, None] - 2 * (p @ self.pm).T  # both on
 		nk = self.nk
-		back = np.zeros((n, nk, 2), np.int8)
+		back = np.zeros((nk, 2, n), bool)
 		v0 = np.zeros(n)
-		v1 = u1[:, 0].copy()
+		v1 = u1[0].copy()
 		for k in range(1, nk):
 			# from state s of key k-1 to state t of key k
-			c00 = v0
-			c10 = v1 + ca[:, k - 1]
-			c01 = v0 + cb[:, k - 1]
-			c11 = v1 + cm[:, k - 1]
-			b0 = c10 < c00
-			b1 = c11 < c01
-			nv0 = np.where(b0, c10, c00)
-			nv1 = np.where(b1, c11, c01) + u1[:, k]
-			back[:, k, 0], back[:, k, 1] = b0, b1
-			v0, v1 = nv0, nv1
-		states = np.zeros((n, nk), bool)
+			c10 = v1 + ca[k - 1]
+			c01 = v0 + cb[k - 1]
+			c11 = v1 + cm[k - 1]
+			np.less(c10, v0, out=back[k, 0])
+			np.less(c11, c01, out=back[k, 1])
+			v0, v1 = np.minimum(c10, v0), np.minimum(c11, c01) + u1[k]
+		states = np.zeros((nk, n), bool)
 		s = v1 < v0
 		cost = np.where(s, v1, v0)
 		for k in range(nk - 1, -1, -1):
-			states[:, k] = s
+			states[k] = s
 			if k:
-				s = np.where(s, back[:, k, 1], back[:, k, 0]).astype(bool)
+				s = np.where(s, back[k, 1], back[k, 0])
+		states = np.ascontiguousarray(states.T)
 		return states, cost
 
 

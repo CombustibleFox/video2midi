@@ -16,13 +16,15 @@ note plays and let it go dark, if only for a frame, before it is struck again.
 
 from __future__ import annotations
 
-import warnings
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+import cv2
 import numpy as np
 
+from .median import median_looks
 from .scene import shows_keyboard
+from .video import ahead
 
 if TYPE_CHECKING:
 	from collections.abc import Callable
@@ -33,6 +35,7 @@ if TYPE_CHECKING:
 CELLS = 8  # cells across each white key
 SLOTS = 32  # looks kept per moment of the roll
 FLUSH_ROWS = 64  # roll rows finished at once
+SHIFT, MASK = np.uint64(21), np.uint64((1 << 21) - 1)  # for the colours added up together in _look
 
 
 @dataclass
@@ -81,7 +84,7 @@ class LightSampler:
 	def add(self, t: float, frame: np.ndarray) -> None:
 		out = np.zeros((self.nkeys, 3), np.uint8)
 		for rows, c0, c1, which in self.bands:
-			line = frame[rows].mean(axis=0, dtype=np.float32)  # (width, 3)
+			line = cv2.reduce(frame[rows], 0, cv2.REDUCE_AVG, dtype=cv2.CV_32F)[0]  # (width, 3)
 			if line.shape[0] < c1.max():
 				return
 			cs = np.zeros((line.shape[0] + 1, 3), np.float32)
@@ -124,6 +127,7 @@ class RollBuilder:
 		self.col0 = np.clip(np.floor(self.edges[:-1]).astype(int), 0, None)
 		self.col1 = np.maximum(self.col0 + 1, np.round(self.edges[1:]).astype(int))
 		self.ncells = len(self.col0)
+		self.widths = (self.col1 - self.col0).astype(np.uint32)
 		span = (y1 - y0) / self.px
 		self.size = int(span + 4 * v_frame / self.px + 16)
 		self.buf = np.zeros((self.size, SLOTS, self.ncells, 3), np.uint8)
@@ -142,13 +146,8 @@ class RollBuilder:
 
 	def add(self, t: float, frame: np.ndarray) -> None:
 		self.lights.add(t, frame)
-		band = frame[self.rows]
-		if band.shape[1] < self.col1.max():
+		if frame.shape[1] < self.col1.max():
 			return
-		cs = np.zeros((band.shape[0], band.shape[1] + 1, 3), np.int32)
-		np.cumsum(band, axis=1, dtype=np.int32, out=cs[:, 1:])
-		sums = cs[:, self.col1] - cs[:, self.col0]
-		looks = (sums / (self.col1 - self.col0)[None, :, None]).astype(np.uint8)  # (rows, cells, 3)
 		idx = self._index(t)
 		if self.first is None:
 			self.first = int(idx.min())
@@ -157,11 +156,10 @@ class RollBuilder:
 		# finish rows that have fallen past the bottom of the band
 		self._flush(int(idx.min()) - 1)
 		order = np.argsort(idx, kind='stable')
-		idx, looks = idx[order], looks[order]
-		ok = idx >= self.done_upto
-		idx, looks = idx[ok], looks[ok]
-		if not len(idx):
+		order = order[idx[order] >= self.done_upto]
+		if not len(order):
 			return
+		idx = idx[order]
 		slot = idx % self.size
 		# several band rows can land on one roll row when px > 1
 		_, start, counts = np.unique(idx, return_index=True, return_counts=True)
@@ -172,13 +170,31 @@ class RollBuilder:
 			self.filled[slot] + np.cumsum(take) - 1 - np.repeat(np.concatenate(([0], np.cumsum(take)[start[1:] - 1])), counts)
 		)
 		take &= pos < SLOTS
-		self.buf[slot[take], pos[take]] = looks[take]
+		self.buf[slot[take], pos[take]] = self._look(frame, self.rows[order[take]])
 		np.add.at(self.seen, slot, 1)
 		np.add.at(self.filled, slot, take.astype(np.int64))
 
+	def _look(self, frame: np.ndarray, rows: np.ndarray) -> np.ndarray:
+		"""The mean colour of each cell in these rows of a frame: (rows, cells, 3)."""
+		band = frame[rows]
+		# the three colours side by side in one 64-bit number, added up along each row all at once:
+		# 21 bits each hold the sum of a row 8,000 pixels wide
+		sums = np.zeros((len(rows), band.shape[1] + 1), np.uint64)
+		packed = band[..., 2].astype(np.uint64)
+		for channel in (1, 0):
+			packed <<= SHIFT
+			packed |= band[..., channel]
+		np.cumsum(packed, axis=1, out=sums[:, 1:])
+		cells = sums[:, self.col1] - sums[:, self.col0]
+		out = np.empty((*cells.shape, 3), np.uint8)
+		for channel in range(3):
+			out[..., channel] = (cells & MASK).astype(np.uint32) // self.widths
+			cells >>= SHIFT
+		return out
+
 	def _flush(self, upto: int) -> None:
 		"""Finish every roll row before `upto` (exclusive), a few at a time: the looks of many
-		rows at once in floats take much memory."""
+		rows at once take much memory."""
 		if self.done_upto is None or upto <= self.done_upto:
 			return
 		gap = upto - self.done_upto - self.size
@@ -193,14 +209,7 @@ class RollBuilder:
 		rows = np.arange(self.done_upto, upto)
 		slots = rows % self.size
 		filled = np.minimum(self.filled[slots], SLOTS)
-		data = self.buf[slots].astype(np.float32)  # (rows, SLOTS, strips, 3)
-		mask = np.arange(SLOTS)[None, :] >= filled[:, None]
-		data[mask] = np.nan
-		with np.errstate(all='ignore'), warnings.catch_warnings():
-			warnings.simplefilter('ignore', RuntimeWarning)
-			med = np.nanmedian(data, axis=1)
-		med = np.nan_to_num(med, nan=0.0)
-		self.out_colors.append(np.round(med).astype(np.uint8))
+		self.out_colors.append(median_looks(self.buf[slots], filled))
 		self.out_counts.append(filled.copy())
 		self.seen[slots] = 0
 		self.filled[slots] = 0
@@ -243,7 +252,7 @@ def build_roll(
 	builder = RollBuilder(kb, scene)
 	total = max((end if end is not None else video.duration) - start, 1e-6)
 	showing = True
-	for i, (t, frame) in enumerate(video.frames(start, end)):
+	for i, (t, frame) in enumerate(ahead(video.frames(start, end))):
 		if i % 4 == 0:  # a cheap check, so not every frame
 			showing = shows_keyboard(frame, kb, scene.signature)
 		if not showing:
