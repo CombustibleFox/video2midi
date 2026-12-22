@@ -110,21 +110,14 @@ export interface TempoPoint {
 
 /** A conversion while it runs (GET api/jobs/{id}/live). Times are seconds of the video. */
 export interface LiveState {
-  version: number; // changes when the notes change
   time: number; // video time read up to
   start: number;
   end: number;
   rate: number; // video seconds read per second
   frame: number; // changes with every frame read
-  low: number; // keyboard range
-  high: number;
-  count: number;
+  count: number; // notes seen so far, roughly
   reading: boolean;
-  notes?: LiveNote[]; // only when they changed since the version asked about
 }
-
-/** pitch, start, end, colour as seen in the video, still held */
-export type LiveNote = [number, number, number, string, boolean];
 
 /** How to draw the result over frames of the video (GET api/jobs/{id}/view/N.jpg). Rows and x are pixels of the video.
  * A note sounding from s to e (video time) shows in the frame at video time t from row hit - (s - t) * speed up to hit - (e - t) * speed. */
@@ -221,7 +214,7 @@ export const searchKeyboard = (id: string, rows: [number, number] | null) => cal
 export const convertJob = (id: string, options: Options, octaveShift: number) =>
   call<JobState>("POST", `api/jobs/${id}/convert`, { ...options, octave_shift: octaveShift });
 export const cancelJob = (id: string) => call<JobState>("POST", `api/jobs/${id}/cancel`);
-export const getLive = (id: string, version: number | null) => call<LiveState>("GET", `api/jobs/${id}/live?v=${version ?? ""}`);
+export const getLive = (id: string) => call<LiveState>("GET", `api/jobs/${id}/live`);
 export const liveFrameUrl = (id: string, frame: number) => `api/jobs/${id}/live.jpg?f=${frame}`;
 export const getResult = (id: string) => call<Result>("GET", `api/jobs/${id}/result`);
 

@@ -12,13 +12,11 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from synth import Scene, random_notes, render
 from test_server import call, server, wait  # noqa: F401  (server is a fixture)
 
-from video2midi import preview
 from video2midi.convert import Options, convert
 from video2midi.preview import LivePreview
 
 
-def test_preview_follows_the_conversion(tmp_path, monkeypatch) -> None:
-	monkeypatch.setattr(preview, 'MIN_INTERVAL', 0.0)  # synthetic videos read too fast to see otherwise
+def test_preview_follows_the_conversion(tmp_path) -> None:
 	scene = Scene(duration=6.0)
 	scene.notes = random_notes(scene, 30)
 	video = str(tmp_path / 'v.mp4')
@@ -56,8 +54,7 @@ def test_preview_ignores_sparks(tmp_path) -> None:
 	assert found >= len(scene.notes) - 5 and len(notes) <= found + 2
 
 
-def test_live_endpoints(server, tmp_path, monkeypatch) -> None:  # noqa: F811
-	monkeypatch.setattr(preview, 'MIN_INTERVAL', 0.02)
+def test_live_endpoints(server, tmp_path) -> None:  # noqa: F811
 	scene = Scene(duration=12.0)
 	scene.notes = random_notes(scene, 50)
 	video = tmp_path / 'v.mp4'
@@ -72,7 +69,7 @@ def test_live_endpoints(server, tmp_path, monkeypatch) -> None:  # noqa: F811
 	states, frames = [], 0
 	end = time.time() + 60
 	while time.time() < end:
-		status, s = call(server, 'GET', f'/api/jobs/{jid}/live?v={states[-1]["version"] if states else ""}')
+		status, s = call(server, 'GET', f'/api/jobs/{jid}/live')
 		assert status == 200
 		if not s['reading']:
 			break
@@ -85,8 +82,6 @@ def test_live_endpoints(server, tmp_path, monkeypatch) -> None:  # noqa: F811
 	assert status == 200 and not last['reading'] and last['time'] > 11  # the finished preview stays
 	assert call(server, 'GET', f'/api/jobs/{jid}/live.jpg')[0] == 200
 	assert states and frames
-	assert any('notes' in s and s['notes'] for s in states)
-	for a, b in zip(states, states[1:]):
-		assert ('notes' in b) == (b['version'] != a['version'])  # notes are sent only when they changed
-	assert all(s['low'] == 21 and s['high'] == 108 for s in states)
+	counts = [s['count'] for s in [*states, last]]
+	assert counts == sorted(counts) and counts[-1] >= 45
 	assert max(s['time'] for s in states) > 0

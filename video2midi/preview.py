@@ -4,9 +4,9 @@ Every frame read is looked at just above the keyboard, at the bottom of the band
 falling bars are seen clearly: a key whose lane there differs plainly from the empty picture
 (the median of frames spread over the video) and from the rest of the row has a bar about to
 reach it, if its lane was lit higher up too when that bar was there. Glow and sparks around
-the keys being played light other lanes, but they do not fall with the bars. Runs of such frames are shown as notes. The final notes come
-from the whole rebuilt roll (roll.py, notes.py) once the video is read; these are only a
-preview of them.
+the keys being played light other lanes, but they do not fall with the bars. Runs of such frames
+are counted as notes. The final notes come from the whole rebuilt roll (roll.py, notes.py) once
+the video is read.
 """
 
 from __future__ import annotations
@@ -25,8 +25,6 @@ if TYPE_CHECKING:
 	from .keyboard import Keyboard
 	from .scene import Scene
 
-WARMUP = 1.0  # seconds of video before the first notes are shown
-MIN_INTERVAL = 0.4  # seconds between refreshes
 FRAME_WIDTH = 640  # the picture of the current frame is scaled down to this
 LIT = 25.0  # colour distance from the empty picture that starts a bar
 HOLD = 12.0  # and that keeps one going: a note's name drawn on its bar dims it
@@ -47,7 +45,6 @@ class LivePreview:
 	def __init__(self) -> None:
 		self._lock = threading.Lock()
 		self.kb: Keyboard | None = None
-		self.version = 0
 		self.time = 0.0  # video time of the last frame read
 		self.start = 0.0
 		self.end = 0.0
@@ -59,7 +56,6 @@ class LivePreview:
 		self._lit = np.zeros(0, bool)
 		self._wall0 = 0.0
 		self._wall1: float | None = None  # when reading finished
-		self._next = 0.0
 		self._rows = np.zeros(0, int)
 		self._lead = 0.0
 		self._x0 = np.zeros(0, int)
@@ -114,7 +110,6 @@ class LivePreview:
 		self._lit = np.zeros(len(kb.keys), bool)
 		self._open = {}
 		self._wall0 = time.monotonic()
-		self._next = self._wall0 + MIN_INTERVAL
 
 	def add(self, t: float, frame: np.ndarray) -> None:
 		"""One frame read (shown at video time t)."""
@@ -146,10 +141,6 @@ class LivePreview:
 				if n[2] - n[1] >= MIN_DURATION:
 					n[4] = False
 					self._notes.append(n)
-		now = time.monotonic()
-		if now >= self._next and t - self.start >= WARMUP:
-			self.refresh()
-			self._next = now + MIN_INTERVAL
 
 	def _bars(self, frame: np.ndarray, rows: np.ndarray, empty: np.ndarray, held: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
 		"""Each key's lane colour (BGR) in these rows, and whether a bar is in it."""
@@ -188,7 +179,6 @@ class LivePreview:
 					n[4] = False
 					self._notes.append(n)
 			self._open = {}
-		self.refresh()
 		self.jpeg()
 		self.release()
 
@@ -199,29 +189,22 @@ class LivePreview:
 				self._wall1 = time.monotonic()
 			self._frame = None
 
-	def refresh(self) -> None:
-		with self._lock:
-			self._notes.sort(key=lambda n: (n[1], n[0]))
-			self.version += 1
-
 	def state(self) -> dict:
 		with self._lock:
 			wall = (self._wall1 or time.monotonic()) - self._wall0
 			read = self.time - self.start
 			return {
-				'version': self.version,
 				'time': round(self.time, 3),
 				'start': round(self.start, 3),
 				'end': round(self.end, 3),
 				'rate': round(read / wall, 2) if wall > 0.5 and read > 0 else 0.0,  # video seconds read per second
 				'frame': self._frame_index,
-				'low': self.kb.keys[0].note if self.kb else 21,
-				'high': self.kb.keys[-1].note if self.kb else 108,
 				'count': len(self._notes) + len(self._open),
 				'reading': self._wall1 is None,
 			}
 
 	def notes(self) -> list[list]:
+		"""[pitch, start, end, colour, still held] of each note counted."""
 		with self._lock:
 			out = [[n[0], round(n[1], 3), round(n[2], 3), n[3], n[4]] for n in self._notes]
 			out += [[n[0], round(n[1], 3), round(max(n[2], self.time), 3), n[3], True] for n in self._open.values()]
