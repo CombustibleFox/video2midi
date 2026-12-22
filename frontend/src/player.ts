@@ -3,8 +3,49 @@ import type { NoteOut } from "./api";
 const AHEAD = 1.5; // seconds of song scheduled ahead of the audio clock
 const TICK = 250; // ms between scheduling passes (a hidden tab runs them about once a second)
 const LEAD = 0.1; // seconds between pressing play and the first note
+const VOLUME = 0.6;
+const UNDAMPED = 90; // the strings of a piano's highest keys have no dampers: they ring on when let go
+const TAIL = 0.5; // seconds over which a recording fades at its end
 
-/** Minimal Web Audio piano-ish synth: two partials with a decaying envelope.
+/** A recorded piano: every third key, by MIDI number (see public/credits.txt). */
+const FILES = new Map(
+  Object.entries(import.meta.glob<string>("./piano/*.mp3", { eager: true, query: "?url", import: "default" }))
+    .map(([path, url]) => [Number(/(\d+)\.mp3$/.exec(path)![1]), url]),
+);
+
+interface Sample {
+  buffer: AudioBuffer;
+  /** Seconds of silence before the key is struck. */
+  silence: number;
+}
+
+const samples = new Map<number, Promise<Sample>>();
+
+/** The recorded key nearest to a pitch: at most a semitone away. */
+const nearest = (pitch: number) => [...FILES.keys()].reduce((a, b) => (Math.abs(b - pitch) < Math.abs(a - pitch) ? b : a));
+
+function load(key: number): Promise<Sample> {
+  let sample = samples.get(key);
+  if (!sample) {
+    sample = fetchSample(FILES.get(key)!);
+    sample.catch(() => samples.delete(key)); // so the next try asks again
+    samples.set(key, sample);
+  }
+  return sample;
+}
+
+async function fetchSample(url: string): Promise<Sample> {
+  const r = await fetch(url).catch(() => null);
+  if (!r?.ok) throw new Error("The piano sound could not be loaded.");
+  const buffer = await new OfflineAudioContext(2, 1, 48000).decodeAudioData(await r.arrayBuffer());
+  const wave = buffer.getChannelData(0);
+  const early = wave.subarray(0, buffer.sampleRate / 5);
+  const loud = 0.02 * early.reduce((m, v) => Math.max(m, Math.abs(v)), 0);
+  const struck = early.findIndex((v) => Math.abs(v) > loud);
+  return { buffer, silence: Math.max(0, struck / buffer.sampleRate - 0.002) };
+}
+
+/** Plays the notes on a sampled piano.
  *
  * Notes are scheduled a little ahead as the song plays, not all at once: building the nodes of
  * a whole song stalls the page, so the first notes come late, and thousands of waiting nodes
@@ -21,6 +62,9 @@ export class Player {
   private tickTimer: number | undefined;
   private sorted: NoteOut[];
 
+  private sounds = new Map<number, Sample>(); // the recordings this song needs, by key
+  private run = 0; // counts up at every play and stop
+
   private ring = new Map<NoteOut, number>(); // when a note held on by the pedal dies away
 
   /** `pedal`: when it is held, as (down, up) in order. */
@@ -33,6 +77,12 @@ export class Player {
       if (held) this.ring.set(n, Math.min(held[1], struck.get(n.pitch) ?? Infinity));
       struck.set(n.pitch, n.start);
     }
+    this.load().catch(() => undefined); // ready by the time play is pressed; a failure shows then
+  }
+
+  private async load() {
+    const keys = [...new Set(this.sorted.map((n) => nearest(n.pitch)))];
+    await Promise.all(keys.map(async (k) => this.sounds.set(k, await load(k))));
   }
 
   get position(): number {
@@ -44,7 +94,9 @@ export class Player {
   async play(from: number, muted: Set<number>, rate = 1) {
     this.stop(from);
     this.ctx ??= new AudioContext({ latencyHint: "playback" });
-    await this.ctx.resume();
+    const run = this.run;
+    await Promise.all([this.ctx.resume(), this.load()]);
+    if (run !== this.run) return; // stopped or started anew meanwhile
     const ctx = this.ctx;
     // a limiter: dense chords add up past full scale, which clips
     const limiter = ctx.createDynamicsCompressor();
@@ -56,7 +108,7 @@ export class Player {
     limiter.connect(ctx.destination);
     this.limiter = limiter;
     const master = ctx.createGain();
-    master.gain.value = 0.25;
+    master.gain.value = VOLUME;
     master.connect(limiter);
     this.master = master;
     this.rate = rate;
@@ -68,10 +120,10 @@ export class Player {
       const horizon = ctx.currentTime + AHEAD;
       while (next < queue.length) {
         const n = queue[next];
-        const start = Math.max(t0 + (n.start - from) / rate, ctx.currentTime);
+        const start = t0 + (n.start - from) / rate;
         if (start > horizon) break;
         const ring = this.ring.get(n) ?? n.end;
-        this.voice(ctx, master, n, start, t0 + (n.end - from) / rate, t0 + (ring - from) / rate);
+        this.voice(ctx, master, n.pitch, start, t0 + (Math.max(n.end, ring) - from) / rate);
         next++;
       }
       if (next >= queue.length) window.clearInterval(this.tickTimer);
@@ -84,38 +136,40 @@ export class Player {
     this.stopTimer = window.setTimeout(() => this.stop(this.duration), ((this.duration - from) / rate + 0.5) * 1000);
   }
 
-  private voice(ctx: AudioContext, master: GainNode, n: NoteOut, start: number, end: number, ring: number) {
-    const f = 440 * Math.pow(2, (n.pitch - 69) / 12);
+  /** One note: struck at `start`, let go at `off`, both on the audio clock. */
+  private voice(ctx: AudioContext, master: GainNode, pitch: number, start: number, off: number) {
+    const key = nearest(pitch);
+    const { buffer, silence } = this.sounds.get(key)!;
+    const speed = Math.pow(2, (pitch - key) / 12);
+    const now = Math.max(start, ctx.currentTime);
+    const over = start + (buffer.duration - silence) / speed; // when the recording ends
+    if (now >= over - TAIL) return;
     const g = ctx.createGain();
-    const peak = 0.5 * Math.min(1, 1.6 - n.pitch / 90) * Math.pow(n.velocity / 80, 1.6);
-    g.gain.setValueAtTime(0, start);
-    g.gain.linearRampToValueAtTime(peak, start + 0.008);
-    g.gain.exponentialRampToValueAtTime(peak * 0.25, start + 0.4);
-    g.gain.setValueAtTime(peak * 0.25, Math.max(start + 0.4, end));
-    if (ring > Math.max(start + 0.45, end + 0.05)) { // the string goes on by itself, dying away
-      g.gain.exponentialRampToValueAtTime(peak * 0.25 * Math.exp(-(ring - end) / 1.5), ring);
-      end = ring;
+    if (now > start) { // begun in the middle of the note: go on from there, without striking it again
+      g.gain.setValueAtTime(0, now);
+      g.gain.linearRampToValueAtTime(1, now + 0.01);
     }
-    g.gain.linearRampToValueAtTime(0.0001, Math.max(start + 0.45, end + 0.15));
-    g.connect(master);
-    const stopAt = Math.max(start + 0.5, end + 0.2);
-    for (const [type, mult, vol] of [["triangle", 1, 1], ["sine", 2, 0.3]] as const) {
-      const o = ctx.createOscillator();
-      const og = ctx.createGain();
-      og.gain.value = vol;
-      o.type = type;
-      o.frequency.value = f * mult;
-      o.connect(og).connect(g);
-      o.onended = () => {
-        og.disconnect();
-        g.disconnect();
-      };
-      o.start(start);
-      o.stop(stopAt);
+    let end = over;
+    const damped = Math.max(off, now + 0.05);
+    if (pitch < UNDAMPED && damped < over - TAIL) {
+      const fall = 0.05 + 0.002 * Math.max(0, 72 - pitch); // seconds: low strings take longer to stop
+      g.gain.setTargetAtTime(0, damped, fall);
+      end = Math.min(over, damped + 8 * fall);
+    } else {
+      g.gain.setValueAtTime(1, over - TAIL);
+      g.gain.linearRampToValueAtTime(0, over);
     }
+    const s = ctx.createBufferSource();
+    s.buffer = buffer;
+    s.playbackRate.value = speed;
+    s.connect(g).connect(master);
+    s.onended = () => g.disconnect();
+    s.start(now, silence + (now - start) * speed);
+    s.stop(end);
   }
 
   stop(position = 0) {
+    this.run++;
     window.clearTimeout(this.stopTimer);
     window.clearInterval(this.tickTimer);
     if (this.master) {

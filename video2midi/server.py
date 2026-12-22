@@ -37,7 +37,6 @@ from . import __version__, projects
 from .cli import VIDEO_EXTS, parse_time
 from .convert import Cancelled, Options, Result, convert, locate_keyboard, track_names
 from .edits import EditError, Step, apply_edit, take_back, way_back
-from .expression import FLAT, dynamics, pedal
 from .keyboard import KeyboardNotFoundError, parse_note
 from .media import (
 	MAX_CLIP,
@@ -55,6 +54,7 @@ from .media import (
 from .memory import release
 from .midi import write_midi
 from .notes import DOUBTS, Settings
+from .pedal import pedal
 from .preview import LivePreview
 from .tempo import GRIDS
 from .video import Video
@@ -80,6 +80,8 @@ CONTENT_TYPES = {
 	'.ico': 'image/x-icon',
 	'.json': 'application/json',
 	'.woff2': 'font/woff2',
+	'.mp3': 'audio/mpeg',
+	'.txt': 'text/plain; charset=utf-8',
 }
 
 
@@ -124,7 +126,6 @@ class Job:
 	grid: str = 'off'  # the grid the result was snapped to; fixes snap to it too
 	undo: list[Step] = field(default_factory=list)  # how to take back each fix, latest last
 	options: dict = field(default_factory=dict)  # what the page asked for in the last conversion
-	dynamics: bool = True  # shape how loud the notes are
 	pedal: bool = False  # add a pedal
 	created: float = field(default_factory=time.time)
 	saved: bool = False  # it is in the list of projects
@@ -218,6 +219,8 @@ class Jobs:
 		except (OSError, ValueError) as e:
 			raise ApiError(410, f'This song cannot be opened: {e}.') from e
 		job.saved = True
+		with contextlib.suppress(OSError):
+			write_file(job)  # an older version could have made some notes louder
 		return job
 
 	def delete(self, jid: str) -> None:
@@ -376,7 +379,7 @@ def _convert_job(job: Job, options: Options, wanted: dict) -> None:
 		job.result = result
 		job.names = track_names(result.notes)
 		job.tracks = sorted({n.track for n in result.notes})
-		job.grid, job.dynamics, job.pedal = options.grid, options.dynamics, options.pedal
+		job.grid, job.pedal = options.grid, options.pedal
 		job.options, job.undo = wanted, []
 		save(job, image=True)
 	job.update(status='done', progress=1.0, message=f'{len(result.notes)} notes')
@@ -443,7 +446,6 @@ def parse_options(d: dict, job: Job) -> Options:
 		tempo_changes=bool(d.get('tempo_changes', True)),
 		grid=grid,
 		trim=bool(d.get('trim', True)),
-		dynamics=bool(d.get('dynamics', True)),
 		pedal=bool(d.get('pedal', False)),
 		settings=Settings(
 			sensitivity=sensitivity,
@@ -529,7 +531,6 @@ def result_json(job: Job) -> dict:
 				'count': len(colors),
 			}
 		)
-	loud = dynamics(result.notes, result.tempo) if job.dynamics else [FLAT] * len(result.notes)
 	keys = result.keyboard.keys
 	tm, off = result.tempo, result.offset
 	return {
@@ -545,12 +546,10 @@ def result_json(job: Job) -> dict:
 				'end': round(n.end, 4),
 				'track': index[n.track],
 				'color': _hex(n.color),
-				'velocity': v,
 				**({'doubt': n.doubt.split(',')} if n.doubt else {}),
 			}
-			for n, v in zip(result.notes, loud)
+			for n in result.notes
 		],
-		'dynamics': job.dynamics,
 		'pedal': [[round(a, 4), round(b, 4)] for a, b in pedal(result.notes, result.tempo)] if job.pedal else None,
 		'saved': job.saved and not job.save_error,
 		'save_error': job.save_error,
@@ -607,37 +606,33 @@ UNDO_STEPS = 500
 
 
 def write_file(job: Job, track: int | None = None, path: str | None = None) -> None:
-	"""Write the MIDI file as the notes and the sound options are now: every track, or the one
+	"""Write the MIDI file as the notes and the pedal are now: every track, or the one
 	numbered `track`."""
 	result = job.result
 	assert result is not None
-	loud = dynamics(result.notes, result.tempo) if job.dynamics else [FLAT] * len(result.notes)
 	held = pedal(result.notes, result.tempo) if job.pedal else ()
 	names = job.names or track_names(result.notes)
 	tracks = sorted(set(job.tracks) | {n.track for n in result.notes})
-	picked = [(n, v) for n, v in zip(result.notes, loud) if track is None or n.track == tracks[track]]
+	picked = [n for n in result.notes if track is None or n.track == tracks[track]]
 	# (track names go to the tracks that have notes left)
-	used = sorted({n.track for n, _ in picked})
+	used = sorted({n.track for n in picked})
 	named = [names[tracks.index(t)] if tracks.index(t) < len(names) else f'Track {t + 1}' for t in used]
 	write_midi(
 		path or os.path.join(job.dir, 'output.mid'),
-		[n for n, _ in picked],
+		picked,
 		result.tempo,
-		[v for _, v in picked],
-		named,
+		track_names=named,
 		pedal=held,
 	)
 
 
 def set_sound(job: Job, wanted: dict) -> None:
-	"""Turn the shaping of loudness or the pedal on or off: the notes stay as they are."""
+	"""Turn the pedal on or off: the notes stay as they are."""
+	if not isinstance(wanted.get('pedal'), bool):
+		raise ApiError(422, 'pedal must be true or false.')
 	with job.lock:
-		for name in ('dynamics', 'pedal'):
-			if name in wanted:
-				if not isinstance(wanted[name], bool):
-					raise ApiError(422, f'{name} must be true or false.')
-				setattr(job, name, wanted[name])
-				job.options = {**job.options, name: wanted[name]}
+		job.pedal = wanted['pedal']
+		job.options = {**job.options, 'pedal': job.pedal}
 		write_file(job)
 		save(job)
 
@@ -911,7 +906,7 @@ class Handler(BaseHTTPRequestHandler):
 		)
 
 	def api_sound(self, jid: str) -> None:
-		"""{dynamics, pedal}: how the file sounds, without converting again. The result after it."""
+		"""{pedal}: how the file sounds, without converting again. The result after it."""
 		job = self._job(jid)
 		if job.result is None or job.status != 'done':
 			raise ApiError(409, 'There is no result yet.')

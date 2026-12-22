@@ -16,7 +16,6 @@ export interface Options {
   tempo_changes: boolean; // follow tempo changes when finding the tempo
   grid: Grid; // snap notes to this note value; "off" keeps the times they were played at
   trim: boolean; // start the file at the first note
-  dynamics: boolean; // bring the melody out instead of every note equally loud
   pedal: boolean; // add a sustain pedal that changes with the harmony
 }
 
@@ -32,7 +31,6 @@ export const DEFAULT_OPTIONS: Options = {
   tempo_changes: true,
   grid: "off",
   trim: true,
-  dynamics: true,
   pedal: false,
 };
 
@@ -88,7 +86,6 @@ export interface NoteOut {
   end: number;
   track: number;
   color: string; // as seen in the video
-  velocity: number; // how loud, 1-127
   doubt?: string[]; // why the note may be wrong (keys of Result.doubts), if it may
 }
 
@@ -152,7 +149,6 @@ export interface Result {
   notes: NoteOut[];
   doubts?: Record<string, string>; // what each reason a note may be wrong means
   edits?: number; // fixes made by hand since the conversion
-  dynamics: boolean;
   pedal: [number, number][] | null; // when the pedal is held (down, up); null when there is none
   saved: boolean;
   save_error: string; // why the latest changes could not be saved
@@ -245,7 +241,7 @@ export const ping = () => fetch("api/ping").catch(() => undefined);
 export const getProjects = () => call<ProjectList>("GET", "api/projects");
 export const deleteProject = (id: string) => call<unknown>("DELETE", `api/jobs/${id}`);
 /** Shape the loudness, or add a pedal, without converting again. */
-export const setSound = (id: string, sound: { dynamics?: boolean; pedal?: boolean }) => call<Result>("POST", `api/jobs/${id}/sound`, sound);
+export const setSound = (id: string, sound: { pedal: boolean }) => call<Result>("POST", `api/jobs/${id}/sound`, sound);
 
 /** Done with a video for now: a converted one stays in the list of songs, anything else is removed. */
 export function leaveJob(id: string) {

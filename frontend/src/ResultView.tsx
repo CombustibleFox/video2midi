@@ -14,7 +14,7 @@ interface Props {
   onAdjust: () => void;
   onReset: () => void;
   /** The sound options changed: remember them for the next video. */
-  onSound: (s: { dynamics: boolean; pedal: boolean }) => void;
+  onSound: (s: { pedal: boolean }) => void;
 }
 
 const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5];
@@ -83,8 +83,12 @@ export default function ResultView({ jobId, themeId, onAdjust, onReset, onSound 
       p.pause();
       setPlaying(false);
     } else {
-      await p.play(time >= duration ? Math.max(0, first - 0.5) : time, muted, rate);
-      setPlaying(true);
+      try {
+        await p.play(time >= duration ? Math.max(0, first - 0.5) : time, muted, rate);
+        setPlaying(true);
+      } catch (e) {
+        setError((e as Error).message);
+      }
     }
   }, [playing, time, duration, first, muted, rate]);
 
@@ -124,7 +128,7 @@ export default function ResultView({ jobId, themeId, onAdjust, onReset, onSound 
     setMuted(next);
     restartWith(next);
   };
-  const sound = async (s: { dynamics?: boolean; pedal?: boolean }) => {
+  const sound = async (s: { pedal: boolean }) => {
     try {
       const at = player.current?.position ?? time;
       player.current?.stop(at);
@@ -133,7 +137,7 @@ export default function ResultView({ jobId, themeId, onAdjust, onReset, onSound 
       setTime(at);
       setRes(r);
       setError(null);
-      onSound({ dynamics: r.dynamics, pedal: !!r.pedal });
+      onSound({ pedal: !!r.pedal });
     } catch (e) {
       setError((e as Error).message);
     }
@@ -168,9 +172,6 @@ export default function ResultView({ jobId, themeId, onAdjust, onReset, onSound 
 
       {res.notes.length > 0 && (
         <div className="sound">
-          <label className="inline" title="Off: every note is equally loud">
-            <input type="checkbox" checked={res.dynamics} onChange={(e) => sound({ dynamics: e.target.checked })} /> Louder melody
-          </label>
           <label className="inline" title="Hold the sustain pedal through each chord">
             <input type="checkbox" checked={!!res.pedal} onChange={(e) => sound({ pedal: e.target.checked })} /> Pedal
           </label>

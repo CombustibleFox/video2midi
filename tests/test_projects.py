@@ -20,9 +20,9 @@ from test_server import call, wait
 
 from video2midi import projects
 from video2midi.edits import apply_edit, take_back, way_back
-from video2midi.expression import ACCOMPANIMENT, FLAT, MELODY, dynamics, pedal
 from video2midi.midi import read_midi, write_midi
 from video2midi.notes import Note
+from video2midi.pedal import pedal
 from video2midi.server import Jobs, Server
 from video2midi.tempo import TempoMap
 
@@ -218,26 +218,6 @@ def song() -> tuple[list[Note], TempoMap]:
 	return sorted(notes, key=lambda n: (n.start, n.pitch)), TempoMap.constant(120)
 
 
-@pytest.mark.parametrize('one_track', [False, True])
-def test_the_melody_stands_out(one_track) -> None:
-	notes, tm = song()
-	if one_track:
-		notes = [Note(n.pitch, n.start, n.end) for n in notes]
-	loud = dynamics(notes, tm)
-	tune = [v for n, v in zip(notes, loud) if n.pitch > 60]
-	rest = [v for n, v in zip(notes, loud) if n.pitch <= 60]
-	assert min(tune) >= MELODY - 7 and max(rest) <= ACCOMPANIMENT + 5
-	assert dynamics([], tm) == []
-
-
-def test_a_left_hand_alone_leads() -> None:
-	tm = TempoMap.constant(120)
-	alone = [Note(45 + i, i * 0.5, i * 0.5 + 0.4, track=0) for i in range(8)]
-	later = [Note(76, 10 + i, 10.8 + i, track=1) for i in range(4)]
-	loud = dynamics(alone + later, tm)
-	assert min(loud) >= MELODY - 7
-
-
 def test_pedal_follows_the_harmony(tmp_path) -> None:
 	notes, tm = song()
 	held = pedal(notes, tm)
@@ -249,7 +229,7 @@ def test_pedal_follows_the_harmony(tmp_path) -> None:
 	assert pedal([], tm) == []
 
 	path = str(tmp_path / 't.mid')
-	write_midi(path, notes, tm, dynamics(notes, tm), ['L', 'R'], pedal=held)
+	write_midi(path, notes, tm, track_names=['L', 'R'], pedal=held)
 	back = read_midi(path)
 	assert len(back) == len(notes) and all(
 		abs(a[1] - b.start) < 0.01 for a, b in zip(sorted(back, key=lambda x: (x[1], x[0])), notes)
@@ -260,13 +240,12 @@ def test_pedal_follows_the_harmony(tmp_path) -> None:
 		assert data.count(bytes([0xB0 | channel, 64, 127])) == len(held) == data.count(bytes([0xB0 | channel, 64, 0]))
 
 
-def test_turning_the_sound_off_and_on(session, tmp_path) -> None:
+def test_turning_the_pedal_on(session, tmp_path) -> None:
 	jid = converted(session, tmp_path)
 	path = f'/api/jobs/{jid}'
-	shaped = session('GET', f'{path}/result')[1]
-	assert shaped['dynamics'] and shaped['pedal'] is None and len({n['velocity'] for n in shaped['notes']}) > 1
-	_, flat = session('POST', f'{path}/sound', {'dynamics': False, 'pedal': True})
-	assert {n['velocity'] for n in flat['notes']} == {FLAT} and flat['pedal']
-	assert [n['start'] for n in flat['notes']] == [n['start'] for n in shaped['notes']]
+	before = session('GET', f'{path}/result')[1]
+	assert before['pedal'] is None and bytes([0xB0, 64, 127]) not in session('GET', f'{path}/midi')[1]
+	_, after = session('POST', f'{path}/sound', {'pedal': True})
+	assert after['pedal'] and after['notes'] == before['notes']
 	assert bytes([0xB0, 64, 127]) in session('GET', f'{path}/midi?track=0')[1]
 	assert session('POST', f'{path}/sound', {'pedal': 'yes'})[0] == 422

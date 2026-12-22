@@ -79,7 +79,6 @@ def build_parser() -> argparse.ArgumentParser:
 		help='snap notes to this note value, following the tempo (default off: keep the times they were played at)',
 	)
 	p.add_argument('--keep-intro', action='store_true', help='start the file at the start of the video, not at the first note')
-	p.add_argument('--flat', action='store_true', help='make every note equally loud, instead of bringing out the melody')
 	p.add_argument('--pedal', action='store_true', help='add a sustain pedal that changes with the harmony')
 	p.add_argument('--debug', metavar='DIR', help='write keyboard.png, notes.png and info.txt for each video into DIR')
 	p.add_argument('--gui', action='store_true', help='open the browser window, with any given videos already opened')
@@ -147,7 +146,6 @@ def main(argv: list[str] | None = None) -> int:
 			tempo_changes=not args.steady_tempo,
 			grid=args.grid,
 			trim=not args.keep_intro,
-			dynamics=not args.flat,
 			pedal=args.pedal,
 			debug_dir=debug,
 			settings=Settings(

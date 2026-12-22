@@ -119,7 +119,6 @@ def save(job: Job) -> None:
 		'tracks': job.tracks,
 		'grid': job.grid,
 		'options': job.options,
-		'dynamics': job.dynamics,
 		'pedal': job.pedal,
 		'log': job.log,
 	}
@@ -168,7 +167,7 @@ def load(job: Job) -> None:
 			_unpack(state['notes']), _keyboard(state['keyboard']), result['info'], result['duration'], tm, result['offset']
 		)
 		job.undo = [(at, count, _unpack(notes)) for at, count, notes in state['undo']]
-		for name in ('names', 'tracks', 'grid', 'options', 'dynamics', 'pedal', 'log'):
+		for name in ('names', 'tracks', 'grid', 'options', 'pedal', 'log'):
 			setattr(job, name, state[name])
 	except (KeyError, TypeError, AttributeError) as e:
 		raise ValueError(f'the project is damaged ({e!r})') from e
