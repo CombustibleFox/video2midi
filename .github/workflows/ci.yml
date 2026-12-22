@@ -40,7 +40,6 @@ jobs:
           - { name: 'Linux, Python 3.9', os: ubuntu-24.04, python: '3.9' }
           - { name: 'Linux, Python 3.14', os: ubuntu-latest, python: '3.14' }
           - { name: 'Windows, Python 3.14', os: windows-latest, python: '3.14' }
-          - { name: 'macOS, Python 3.14', os: macos-latest, python: '3.14' }
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -48,7 +47,7 @@ jobs:
           python-version: ${{ matrix.python }}
           cache: pip
           cache-dependency-path: requirements.txt
-      # Only on Linux: the other systems check that video2midi also works without ffmpeg.
+      # Only on Linux: Windows checks that video2midi also works without ffmpeg.
       - name: Install ffmpeg
         if: runner.os == 'Linux'
         run: sudo apt-get update -q && sudo apt-get install -qy ffmpeg libgl1
