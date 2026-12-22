@@ -15,7 +15,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from synth import Scene, layout, render
 
 from video2midi.keyboard import find_keyboard
-from video2midi.notes import Note, Settings, assign_tracks, detect
+from video2midi.notes import Note, Settings, _dimmest_bars, assign_tracks, detect
 from video2midi.roll import Roll, build_roll
 from video2midi.scene import analyse
 from video2midi.video import Video
@@ -178,3 +178,21 @@ def test_bright_letters_do_not_cut_a_bar(keyboard) -> None:
 			y = int(s * SPEED + i) * ZOOM
 			cv2.rectangle(drawing.img, (int((x0 - 2) * ZOOM), y), (int((x1 + 2) * ZOOM), y + 2 * ZOOM), (250, 250, 250), -1)
 	assert starts(drawing.detect(), 63) == REPEATS[::2]
+
+
+def test_only_bars_count_as_the_dimmest_kind_of_bar() -> None:
+	def roll() -> np.ndarray:
+		d = np.abs(np.random.default_rng(0).normal(0, 1, (4000, 200))).astype(np.float32)
+		d[:, 100:108] = d[:, 140:148] = 80  # bright bars
+		return d
+
+	dim = roll()
+	dim[1000:2500, 40:48] = 30  # a darker hand's bar
+	assert _dimmest_bars(dim, 45.0) == pytest.approx(30, abs=2)
+	soft = roll()
+	soft[:, :90] += 20 * np.exp(-(((np.arange(90) - 45) / 18.0) ** 2))  # a patch of light behind the bars
+	assert _dimmest_bars(soft, 45.0) is None
+	outlined = roll()
+	for r in range(0, 4000, 40):
+		outlined[r : r + 3, 100:108] = outlined[r : r + 3, 140:148] = 25  # the lines between bright bars
+	assert _dimmest_bars(outlined, 45.0) is None
