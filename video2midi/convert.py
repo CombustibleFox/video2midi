@@ -18,6 +18,7 @@ import cv2
 import numpy as np
 
 from .debug import draw_keyboard, draw_piano_roll
+from .expression import FLAT, dynamics, pedal
 from .keyboard import Keyboard, KeyboardNotFoundError
 from .midi import write_midi
 from .notes import Note, Settings, assign_tracks, detect
@@ -42,6 +43,8 @@ class Options:
 	tempo_changes: bool = True  # follow tempo changes (when finding the tempo)
 	grid: str = 'off'  # snap notes to this grid ('1/16' etc.); 'off' keeps the times they were played at
 	trim: bool = True  # start the file at the first note rather than at the start of the video
+	dynamics: bool = True  # bring the melody out, instead of every note as loud as the next
+	pedal: bool = False  # add a pedal that changes with the harmony
 	debug_dir: str | None = None
 	settings: Settings = field(default_factory=Settings)
 
@@ -159,7 +162,14 @@ def convert(
 	notes = assign_tracks(notes, options.settings, info)
 	notes, tempo, offset = timing(notes, options.bpm, options.tempo_changes, options.grid, options.trim)
 	names = track_names(notes)
-	write_midi(output, notes, tempo, track_names=names)
+	write_midi(
+		output,
+		notes,
+		tempo,
+		dynamics(notes, tempo) if options.dynamics else FLAT,
+		names,
+		pedal=pedal(notes, tempo) if options.pedal else (),
+	)
 
 	tracks = sorted({n.track for n in notes})
 	summary = ', '.join(f'{names[i]}: {sum(n.track == t for n in notes)}' for i, t in enumerate(tracks))

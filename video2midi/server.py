@@ -1,8 +1,9 @@
 """Local web server behind the browser window: `python -m video2midi` opens it.
 
 Only the Python standard library is used, so nothing beyond numpy and OpenCV is
-needed (plus yt-dlp for links). The server listens on 127.0.0.1 only and keeps
-its files in a temporary folder that is removed when it stops.
+needed (plus yt-dlp for links). The server listens on 127.0.0.1 only. Each video
+has a folder of its own (see projects.py): converted ones are kept, with the fixes
+made by hand, until they are deleted on the page; the rest go when the server stops.
 
 A video goes through these states: downloading (links only), finding (the
 keyboard), ready, reading (every frame), detecting (notes), done. From ready or
@@ -32,10 +33,11 @@ from urllib.parse import parse_qs, quote, unquote, urlsplit
 import cv2
 import numpy as np
 
-from . import __version__
+from . import __version__, projects
 from .cli import VIDEO_EXTS, parse_time
 from .convert import Cancelled, Options, Result, convert, locate_keyboard, track_names
-from .edits import EditError, apply_edit
+from .edits import EditError, Step, apply_edit, take_back, way_back
+from .expression import FLAT, dynamics, pedal
 from .keyboard import KeyboardNotFoundError, parse_note
 from .media import (
 	MAX_CLIP,
@@ -52,7 +54,7 @@ from .media import (
 )
 from .memory import release
 from .midi import write_midi
-from .notes import DOUBTS, Note, Settings
+from .notes import DOUBTS, Settings
 from .preview import LivePreview
 from .tempo import GRIDS
 from .video import Video
@@ -65,6 +67,7 @@ if TYPE_CHECKING:
 UI_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'ui')
 DEFAULT_PORT = 8732
 WORKING = ('queued', 'downloading', 'finding', 'reading', 'detecting')
+LEFTOVER = 2 * 86400.0  # seconds after which the folder of a video that was never converted is a leftover
 MAX_UPLOAD = 16 * 1024**3
 VIEW_WIDTH = 1280  # pixels: frames for the comparison view are shrunk to this width at most
 IDLE_EXIT = 180.0  # seconds without the page checking in, with nothing running
@@ -119,7 +122,13 @@ class Job:
 	names: list[str] = field(default_factory=list)
 	tracks: list[int] = field(default_factory=list)  # the result's tracks, kept when fixes empty one
 	grid: str = 'off'  # the grid the result was snapped to; fixes snap to it too
-	undo: list[list[Note]] = field(default_factory=list)  # the notes before each fix, latest last
+	undo: list[Step] = field(default_factory=list)  # how to take back each fix, latest last
+	options: dict = field(default_factory=dict)  # what the page asked for in the last conversion
+	dynamics: bool = True  # shape how loud the notes are
+	pedal: bool = False  # add a pedal
+	created: float = field(default_factory=time.time)
+	saved: bool = False  # it is in the list of projects
+	save_error: str = ''  # why the latest changes could not be saved
 	log: list[str] = field(default_factory=list)
 	cancel: threading.Event = field(default_factory=threading.Event)
 	lock: threading.Lock = field(default_factory=threading.Lock)
@@ -153,14 +162,34 @@ class Job:
 				'has_keyboard': self.keyboard is not None,
 				'has_image': self.image is not None,
 				'has_result': self.result is not None,
+				'saved': self.saved,
+				'options': self.options,
 			}
 
 
 class Jobs:
 	def __init__(self, base: str | None = None) -> None:
-		self.base = base or tempfile.mkdtemp(prefix='video2midi-')
-		os.makedirs(self.base, exist_ok=True)
+		self.temporary = False  # nowhere to keep projects: they last until the server stops
+		self.base = base or projects.folder()
+		try:
+			os.makedirs(self.base, exist_ok=True)
+		except OSError:
+			self.base = tempfile.mkdtemp(prefix='video2midi-')
+			self.temporary = True
 		self.items: dict[str, Job] = {}
+		self.lock = threading.Lock()
+		self._sweep()
+
+	def _sweep(self) -> None:
+		"""Remove what a server that was killed left behind: videos that were never converted. Only
+		old ones, as another server may be working on one now."""
+		for name in os.listdir(self.base):
+			path = os.path.join(self.base, name)
+			if not JOB_ID.fullmatch(name) or os.path.exists(os.path.join(path, projects.LISTED)):
+				continue
+			with contextlib.suppress(OSError):
+				if time.time() - os.path.getmtime(path) > LEFTOVER:
+					shutil.rmtree(path, ignore_errors=True)
 
 	def create(self, title: str = '', url: str = '', video: str = '') -> Job:
 		jid = uuid.uuid4().hex
@@ -171,28 +200,72 @@ class Jobs:
 		return job
 
 	def get(self, jid: str) -> Job:
-		job = self.items.get(jid)
-		if job is None:
-			raise ApiError(404, 'this video is no longer open; start again')
+		with self.lock:
+			job = self.items.get(jid)
+			if job is None:
+				job = self._load(jid)
+				self.items[jid] = job
+			return job
+
+	def _load(self, jid: str) -> Job:
+		"""A saved project, opened again."""
+		folder = os.path.join(self.base, jid)
+		if not os.path.isfile(os.path.join(folder, projects.LISTED)):
+			raise ApiError(404, 'This video is no longer open. Start again.')
+		job = Job(jid, folder)
+		try:
+			projects.load(job)
+		except (OSError, ValueError) as e:
+			raise ApiError(410, f'This song cannot be opened: {e}.') from e
+		job.saved = True
 		return job
 
 	def delete(self, jid: str) -> None:
+		"""Close it and remove its folder (a video opened from this computer lives elsewhere, and stays)."""
+		self._forget(jid)
+		folder = os.path.join(self.base, jid)
+		with contextlib.suppress(OSError):  # first, so it is not listed even if the rest is in use
+			os.remove(os.path.join(folder, projects.LISTED))
+		shutil.rmtree(folder, ignore_errors=True)
+
+	def leave(self, jid: str) -> None:
+		"""The page is done with it for now: a saved project stays on disk, anything else goes."""
+		job = self.items.get(jid)
+		if job is None:
+			return
+		if job.saved:
+			self._forget(jid)
+			self._tidy(job)
+		else:
+			self.delete(jid)
+
+	def _forget(self, jid: str) -> None:
 		job = self.items.pop(jid, None)
 		if job is not None:
 			job.cancel.set()
 			if job.frames is not None:
 				job.frames.close()
-			shutil.rmtree(job.dir, ignore_errors=True)  # local videos opened by path live elsewhere
 			if not job.working:  # (a step still under way lets go when it stops)
 				release()
+
+	def _tidy(self, job: Job) -> None:
+		"""Drop files that are made again when they are asked for."""
+		for name in os.listdir(job.dir) if os.path.isdir(job.dir) else []:
+			if re.fullmatch(r'clip_.*\.mp4|track\d+\.mid', name):
+				with contextlib.suppress(OSError):
+					os.remove(os.path.join(job.dir, name))
 
 	def busy(self) -> bool:
 		return any(j.working for j in self.items.values())
 
 	def close(self) -> None:
-		for job in self.items.values():
-			job.cancel.set()
-		shutil.rmtree(self.base, ignore_errors=True)
+		for jid in list(self.items):
+			self.leave(jid)
+		if self.temporary:
+			shutil.rmtree(self.base, ignore_errors=True)
+
+
+JOB_ID = re.compile(r'[0-9a-f]{32}')
 
 
 def _background(target: Callable[..., None], *args: Any) -> None:
@@ -256,14 +329,15 @@ def _search_keyboard(job: Job) -> None:
 		job.update(status='error', error=_sentence(e), message='Failed')
 
 
-def convert_job(job: Job, options: Options) -> None:
+def convert_job(job: Job, options: Options, wanted: dict) -> None:
 	try:
-		_convert_job(job, options)
+		_convert_job(job, options, wanted)
 	finally:
 		release()
 
 
-def _convert_job(job: Job, options: Options) -> None:
+def _convert_job(job: Job, options: Options, wanted: dict) -> None:
+	"""`wanted`: the options as the page gave them, to be kept with the project."""
 	job.cancel.clear()
 	job.log = []
 	output = os.path.join(job.dir, 'output.mid')
@@ -290,23 +364,34 @@ def _convert_job(job: Job, options: Options) -> None:
 	except Cancelled:
 		if job.live is not None:
 			job.live.release()
-		job.update(status='ready', progress=0.0, message='Cancelled')
+		# back to the result there was before, if any: it is as it was
+		job.update(status='ready' if job.result is None else 'done', progress=0.0, message='Cancelled')
 		return
 	except Exception as e:
 		if job.live is not None:
 			job.live.release()
 		job.update(status='error', error=_sentence(e), message='Failed')
 		return
-	job.update(
-		result=result,
-		names=track_names(result.notes),
-		tracks=sorted({n.track for n in result.notes}),
-		grid=options.grid,
-		undo=[],
-		status='done',
-		progress=1.0,
-		message=f'{len(result.notes)} notes',
-	)
+	with job.lock:
+		job.result = result
+		job.names = track_names(result.notes)
+		job.tracks = sorted({n.track for n in result.notes})
+		job.grid, job.dynamics, job.pedal = options.grid, options.dynamics, options.pedal
+		job.options, job.undo = wanted, []
+		save(job, image=True)
+	job.update(status='done', progress=1.0, message=f'{len(result.notes)} notes')
+
+
+def save(job: Job, image: bool = False) -> None:
+	"""Keep the job as a project. Not being able to is no reason to lose the result: the page says so."""
+	try:
+		if image:
+			projects.save_image(job)
+		projects.save(job)
+	except OSError as e:
+		job.save_error = e.strerror or str(e)
+	else:
+		job.saved, job.save_error = True, ''
 
 
 def _sentence(e: BaseException) -> str:
@@ -358,6 +443,8 @@ def parse_options(d: dict, job: Job) -> Options:
 		tempo_changes=bool(d.get('tempo_changes', True)),
 		grid=grid,
 		trim=bool(d.get('trim', True)),
+		dynamics=bool(d.get('dynamics', True)),
+		pedal=bool(d.get('pedal', False)),
 		settings=Settings(
 			sensitivity=sensitivity,
 			min_duration=min_duration,
@@ -442,6 +529,7 @@ def result_json(job: Job) -> dict:
 				'count': len(colors),
 			}
 		)
+	loud = dynamics(result.notes, result.tempo) if job.dynamics else [FLAT] * len(result.notes)
 	keys = result.keyboard.keys
 	tm, off = result.tempo, result.offset
 	return {
@@ -457,10 +545,16 @@ def result_json(job: Job) -> dict:
 				'end': round(n.end, 4),
 				'track': index[n.track],
 				'color': _hex(n.color),
+				'velocity': v,
 				**({'doubt': n.doubt.split(',')} if n.doubt else {}),
 			}
-			for n in result.notes
+			for n, v in zip(result.notes, loud)
 		],
+		'dynamics': job.dynamics,
+		'pedal': [[round(a, 4), round(b, 4)] for a, b in pedal(result.notes, result.tempo)] if job.pedal else None,
+		'saved': job.saved and not job.save_error,
+		'save_error': job.save_error,
+		'has_video': os.path.isfile(job.video),
 		# what each reason in a note's 'doubt' means, and what to check in the video
 		'doubts': {k: {'why': why, 'check': check} for k, (why, check) in DOUBTS.items()},
 		'edits': len(job.undo),  # fixes made by hand since the conversion (each can be undone)
@@ -486,7 +580,7 @@ def edit_notes(job: Job, edit: dict) -> int | None:
 		if edit.get('op') == 'undo':
 			if not job.undo:
 				raise ApiError(409, 'There is nothing to undo.')
-			result.notes = job.undo.pop()
+			result.notes = take_back(result.notes, job.undo.pop())
 			picked = None
 		else:
 			tracks = sorted(set(job.tracks) | {n.track for n in result.notes})
@@ -500,17 +594,52 @@ def edit_notes(job: Job, edit: dict) -> int | None:
 				notes, picked = apply_edit(result.notes, edit, result.tempo, job.grid)
 			except EditError as e:
 				raise ApiError(422, str(e)) from e
-			job.undo.append(result.notes)
+			job.undo.append(way_back(result.notes, notes))
 			del job.undo[:-UNDO_STEPS]
 			result.notes = notes
-		names = job.names or track_names(result.notes)
-		tracks = sorted(set(job.tracks) | {n.track for n in result.notes})
 		# not job.version: that tells the page a conversion finished, and would reload the result
-		write_midi(os.path.join(job.dir, 'output.mid'), result.notes, result.tempo, track_names=names[: len(tracks)])
+		write_file(job)
+		save(job)
 	return next((k for k, n in enumerate(result.notes) if n is picked), None)
 
 
 UNDO_STEPS = 500
+
+
+def write_file(job: Job, track: int | None = None, path: str | None = None) -> None:
+	"""Write the MIDI file as the notes and the sound options are now: every track, or the one
+	numbered `track`."""
+	result = job.result
+	assert result is not None
+	loud = dynamics(result.notes, result.tempo) if job.dynamics else [FLAT] * len(result.notes)
+	held = pedal(result.notes, result.tempo) if job.pedal else ()
+	names = job.names or track_names(result.notes)
+	tracks = sorted(set(job.tracks) | {n.track for n in result.notes})
+	picked = [(n, v) for n, v in zip(result.notes, loud) if track is None or n.track == tracks[track]]
+	# (track names go to the tracks that have notes left)
+	used = sorted({n.track for n, _ in picked})
+	named = [names[tracks.index(t)] if tracks.index(t) < len(names) else f'Track {t + 1}' for t in used]
+	write_midi(
+		path or os.path.join(job.dir, 'output.mid'),
+		[n for n, _ in picked],
+		result.tempo,
+		[v for _, v in picked],
+		named,
+		pedal=held,
+	)
+
+
+def set_sound(job: Job, wanted: dict) -> None:
+	"""Turn the shaping of loudness or the pedal on or off: the notes stay as they are."""
+	with job.lock:
+		for name in ('dynamics', 'pedal'):
+			if name in wanted:
+				if not isinstance(wanted[name], bool):
+					raise ApiError(422, f'{name} must be true or false.')
+				setattr(job, name, wanted[name])
+				job.options = {**job.options, name: wanted[name]}
+		write_file(job)
+		save(job)
 
 
 def track_midi(job: Job, track: int) -> tuple[str, str]:
@@ -522,8 +651,8 @@ def track_midi(job: Job, track: int) -> tuple[str, str]:
 		raise ApiError(422, 'There is no such track.')
 	name = job.names[track] if track < len(job.names) else f'Track {track + 1}'
 	path = os.path.join(job.dir, f'track{track}.mid')
-	notes = [n for n in result.notes if n.track == tracks[track]]
-	write_midi(path, notes, result.tempo, track_names=[name])
+	with job.lock:
+		write_file(job, track, path)
 	return path, name
 
 
@@ -559,6 +688,9 @@ ROUTES: list[tuple[str, re.Pattern, str]] = [
 		('GET', r'/api/ytdlp', 'ytdlp'),
 		('POST', r'/api/ytdlp/update', 'ytdlp_update'),
 		('POST', r'/api/jobs', 'create'),
+		('GET', r'/api/projects', 'projects'),
+		('POST', r'/api/jobs/(\w{32})/leave', 'leave'),
+		('POST', r'/api/jobs/(\w{32})/sound', 'sound'),
 		('GET', r'/api/jobs/(\w{32})', 'status'),
 		('DELETE', r'/api/jobs/(\w{32})', 'delete'),
 		('GET', r'/api/jobs/(\w{32})/keyboard', 'keyboard'),
@@ -767,6 +899,25 @@ class Handler(BaseHTTPRequestHandler):
 		self.server.jobs.delete(jid)
 		self._json({'ok': True})
 
+	def api_leave(self, jid: str) -> None:
+		self.server.jobs.leave(jid)
+		self._json({'ok': True})
+
+	def api_projects(self) -> None:
+		jobs = self.server.jobs
+		listed = projects.listing(jobs.base)
+		self._json(
+			{'projects': listed, 'folder': jobs.base, 'size': sum(p['size'] for p in listed), 'temporary': jobs.temporary}
+		)
+
+	def api_sound(self, jid: str) -> None:
+		"""{dynamics, pedal}: how the file sounds, without converting again. The result after it."""
+		job = self._job(jid)
+		if job.result is None or job.status != 'done':
+			raise ApiError(409, 'There is no result yet.')
+		set_sound(job, self._body())
+		self._json(result_json(job))
+
 	def api_keyboard(self, jid: str) -> None:
 		job = self._job(jid)
 		if job.image is None:
@@ -804,11 +955,18 @@ class Handler(BaseHTTPRequestHandler):
 			raise ApiError(409, 'Wait for the current step to finish.')
 		if job.keyboard is None or job.image is None:
 			raise ApiError(409, 'Find the keyboard first.')
-		options = parse_options(self._body(), job)
+		wanted = self._body()
+		options = parse_options(wanted, job)
+		if not os.path.isfile(job.video):
+			raise ApiError(409, 'The video is not where it was, so it cannot be converted again.')
 		job.update(
-			status='reading', progress=0.0, message='Reading the falling bars in every frame', error='', live=LivePreview()
+			status='reading',
+			progress=0.0,
+			message='Reading the falling bars in every frame',
+			error='',
+			live=LivePreview(),
 		)
-		_background(convert_job, job, options)
+		_background(convert_job, job, options, wanted)
 		self._json(job.snapshot())
 
 	def api_cancel(self, jid: str) -> None:

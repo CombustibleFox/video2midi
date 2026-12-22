@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { getResult, midiUrl, Result } from "./api";
+import { getResult, midiUrl, Result, setSound } from "./api";
 import ClipDownload from "./ClipDownload";
 import PianoRoll from "./PianoRoll";
 import CompareView from "./CompareView";
@@ -13,6 +13,8 @@ interface Props {
   themeId: string;
   onAdjust: () => void;
   onReset: () => void;
+  /** The sound options changed: remember them for the next video. */
+  onSound: (s: { dynamics: boolean; pedal: boolean }) => void;
 }
 
 const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5];
@@ -25,7 +27,7 @@ const INFO_LABELS: Record<string, string> = {
   tracks: "Hands",
 };
 
-export default function ResultView({ jobId, themeId, onAdjust, onReset }: Props) {
+export default function ResultView({ jobId, themeId, onAdjust, onReset, onSound }: Props) {
   const [res, setRes] = useState<Result | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [time, setTime] = useState(0);
@@ -41,6 +43,7 @@ export default function ResultView({ jobId, themeId, onAdjust, onReset }: Props)
     getResult(jobId)
       .then((r) => {
         setRes(r);
+        if (!r.has_video) setTab("roll");
         if (r.notes.length) setTime(Math.max(0, Math.min(...r.notes.map((n) => n.start)) - 1));
       })
       .catch((e) => setError(e.message));
@@ -55,7 +58,7 @@ export default function ResultView({ jobId, themeId, onAdjust, onReset }: Props)
 
   useEffect(() => {
     if (!res) return;
-    const p = new Player(res.notes, duration);
+    const p = new Player(res.notes, duration, res.pedal ?? []);
     player.current = p;
     return () => p.stop();
   }, [res, duration]);
@@ -121,6 +124,20 @@ export default function ResultView({ jobId, themeId, onAdjust, onReset }: Props)
     setMuted(next);
     restartWith(next);
   };
+  const sound = async (s: { dynamics?: boolean; pedal?: boolean }) => {
+    try {
+      const at = player.current?.position ?? time;
+      player.current?.stop(at);
+      setPlaying(false);
+      const r = await setSound(jobId, s);
+      setTime(at);
+      setRes(r);
+      setError(null);
+      onSound({ dynamics: r.dynamics, pedal: !!r.pedal });
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
   const infoRows = Object.entries(res.info).filter(([k]) => k in INFO_LABELS && (typeof res.info[k] !== "number" || k === "threshold" || k === "speed" || Number(res.info[k]) > 0));
   const changes = res.tempo.map.length - 1;
   const tempoTitle = res.tempo.map.map((p) => `${fmtTime(p.time)}: ${Math.round(p.bpm)} BPM`).join("\n")
@@ -159,6 +176,22 @@ export default function ResultView({ jobId, themeId, onAdjust, onReset }: Props)
         )}
       </div>
 
+      {res.notes.length > 0 && (
+        <div className="sound">
+          <label className="inline" title="The video does not show how hard the keys were struck. This plays the melody louder than the rest, and leans a little on the beat. Off: every note is equally loud.">
+            <input type="checkbox" checked={res.dynamics} onChange={(e) => sound({ dynamics: e.target.checked })} /> Bring out the melody
+          </label>
+          <label className="inline" title="The video does not show the pedal. This holds it through each chord. Leave it off for sheet music, or if the notes in the video already ring on.">
+            <input type="checkbox" checked={!!res.pedal} onChange={(e) => sound({ pedal: e.target.checked })} /> Add a pedal
+          </label>
+          <span className="muted small">Educated guesses that only change how the file sounds. Press play to hear them.</span>
+        </div>
+      )}
+      {error && <p className="notice err" role="alert">{error}</p>}
+      {res.save_error && (
+        <p className="notice err" role="alert">Your latest changes could not be saved ({res.save_error}). Download the MIDI file before you close video2midi.</p>
+      )}
+
       {res.notes.length > 0 ? (
         <>
           <div className="transport">
@@ -186,7 +219,7 @@ export default function ResultView({ jobId, themeId, onAdjust, onReset }: Props)
             </label>
           </div>
           <div className="view-tabs" role="tablist" aria-label="How to see the notes">
-            <button type="button" role="tab" aria-selected={tab === "video"} className={tab === "video" ? "on" : ""} onClick={() => setTab("video")}
+            <button type="button" role="tab" aria-selected={tab === "video"} className={tab === "video" ? "on" : ""} onClick={() => setTab("video")} disabled={!res.has_video}
               title="The video with your MIDI's notes drawn over it, to check and fix them">Video</button>
             <button type="button" role="tab" aria-selected={tab === "roll"} className={tab === "roll" ? "on" : ""} onClick={() => setTab("roll")}
               title="All the notes as a piano roll, with the beats and bars written to the file">Piano roll</button>
@@ -213,13 +246,16 @@ export default function ResultView({ jobId, themeId, onAdjust, onReset }: Props)
 
       <div className="row">
         <button
+          disabled={!res.has_video}
+          title={res.has_video ? undefined : "The video is not where it was, so it cannot be converted again."}
           onClick={() => {
             if (!res.edits || window.confirm(`Converting again starts from the video and loses your ${res.edits} fix${res.edits === 1 ? "" : "es"}. Go on?`)) onAdjust();
           }}
         >
           Adjust and convert again
         </button>
-        <button onClick={onReset}>Convert another video</button>
+        <button onClick={onReset}>Back to all songs</button>
+        {res.saved && <span className="muted small">Saved, with your fixes. Open it again any time from the start page.</span>}
       </div>
 
       <details className="clipbox">

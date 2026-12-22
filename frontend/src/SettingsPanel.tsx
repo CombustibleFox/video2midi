@@ -47,6 +47,14 @@ export default function SettingsPanel({ value, onChange }: Props) {
         <input type="checkbox" checked={value.trim} onChange={(e) => set({ trim: e.target.checked })} />
         Start the file at the first note
       </label>
+      <label className="check" title="Play the melody louder than the rest instead of every note equally loud. Can be changed on the result page too.">
+        <input type="checkbox" checked={value.dynamics} onChange={(e) => set({ dynamics: e.target.checked })} />
+        Bring out the melody
+      </label>
+      <label className="check" title="Add a sustain pedal that changes with the harmony. Can be changed on the result page too.">
+        <input type="checkbox" checked={value.pedal} onChange={(e) => set({ pedal: e.target.checked })} />
+        Add a pedal
+      </label>
     </div>
   );
 }

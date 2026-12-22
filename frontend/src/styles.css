@@ -379,3 +379,14 @@ button.icon { padding: 2px 8px; min-width: 0; }
 .help-panel .keys td { padding: 3px 8px 3px 0; vertical-align: middle; }
 .help-panel .keys td:nth-child(odd) { white-space: nowrap; color: var(--muted); }
 .help-panel .keys td:nth-child(3) { padding-left: 14px; }
+
+/* ---------- Songs converted before, and how the result sounds ---------- */
+.projects { margin-top: 16px; }
+.projects ul { list-style: none; margin: 0; padding: 0; }
+.projects li { display: flex; align-items: center; gap: 12px; border-top: 1px solid var(--line); }
+.projects li:first-child { border-top: 0; }
+.projects .open { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; text-align: left;
+  background: none; border: 0; box-shadow: none; color: var(--text); padding: 10px 6px; }
+.projects .open strong { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.projects .open:hover strong { text-decoration: underline; color: var(--accent); }
+.sound { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; }
