@@ -102,7 +102,7 @@ export default function App() {
 
   // what the result page needs is loaded first; after a conversion that is its last step
   const [ready, setReady] = useState<{ key: string; result?: Result; error?: string } | null>(null);
-  if (status === "reading" || status === "detecting" || status === "finishing") converted.current = true;
+  if (status === "reading" || status === "detecting") converted.current = true;
   const resultKey = showResult ? `${jobId}-${job!.version}` : null;
   useEffect(() => {
     if (!resultKey) { setReady(null); return; } // (fixes made meanwhile are fetched again)

@@ -355,4 +355,4 @@ def test_steps_of_a_conversion(server, tmp_path, monkeypatch) -> None:
 	monkeypatch.setattr(server_module.Job, 'update', note)
 	call(server, 'POST', f'/api/jobs/{job["id"]}/convert', {})
 	wait(server, job['id'], {'done'})
-	assert seen == ['reading', 'detecting', 'finishing', 'done']
+	assert seen == ['reading', 'detecting', 'done']

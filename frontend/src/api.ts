@@ -34,8 +34,8 @@ export const DEFAULT_OPTIONS: Options = {
   pedal: false,
 };
 
-export type Status = "queued" | "downloading" | "finding" | "ready" | "reading" | "detecting" | "finishing" | "done" | "error";
-export const WORKING: Status[] = ["queued", "downloading", "finding", "reading", "detecting", "finishing"];
+export type Status = "queued" | "downloading" | "finding" | "ready" | "reading" | "detecting" | "done" | "error";
+export const WORKING: Status[] = ["queued", "downloading", "finding", "reading", "detecting"];
 
 export interface JobState {
   id: string;

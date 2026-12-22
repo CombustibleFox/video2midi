@@ -120,11 +120,9 @@ def convert(
 	progress: Callable[[float], None] | None = None,
 	keyboard: tuple[Keyboard, np.ndarray] | None = None,
 	live: LivePreview | None = None,
-	notes_found: Callable[[], None] | None = None,
 ) -> Result:
 	"""Convert one video. `keyboard` is a keyboard the user checked (from `locate_keyboard`,
-	maybe moved by hand); `live` is kept up to date while the video is read; `notes_found`
-	is called when only the hands, the tempo and the file are left."""
+	maybe moved by hand); `live` is kept up to date while the video is read."""
 	options = options or Options()
 	with Video(path) as video:
 		log(f'{os.path.basename(path)}: {video.width}x{video.height}, {video.fps:.2f} fps, {video.duration:.1f} s')
@@ -158,8 +156,6 @@ def convert(
 
 	info: dict = {'speed': round(scene.speed, 1), 'band': scene.band, 'hit': scene.hit, 'fps': scene.fps}
 	notes = detect(roll, kb, options.settings, info)
-	if notes_found is not None:
-		notes_found()
 	# notes start when their bar reaches the keys; keep only what lies in the part asked for
 	notes = [n for n in notes if n.end > options.start and n.start < end]
 	notes = assign_tracks(notes, options.settings, info)
