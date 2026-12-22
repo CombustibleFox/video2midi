@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import { convertJob, createFromUrl, DEFAULT_OPTIONS, deleteJob, leaveJob, Options, updateYtdlp, WORKING } from "./api";
 import CheckView from "./CheckView";
-import logo from "./logo.svg";
 import Progress from "./Progress";
 import Projects from "./Projects";
 import ResultView from "./ResultView";
@@ -10,7 +9,7 @@ import StartForm from "./StartForm";
 import Stepper from "./Stepper";
 import ThemeSwitcher from "./ThemeSwitcher";
 import { useStored } from "./storage";
-import { useTheme } from "./themes";
+import { logoUrl, useTheme } from "./themes";
 import { refreshJob, useJob } from "./useJob";
 
 /** The open video lives in the address (#job=…), so a reload or a video opened from the command line finds it. */
@@ -106,7 +105,7 @@ export default function App() {
       <main>
         <header className="top">
           <div className="brand">
-            <img className="logo" src={logo} alt="" />
+            <img className="logo" src={logoUrl(theme)} alt="" />
             <h1>video2midi</h1>
           </div>
           <ThemeSwitcher theme={theme} onChange={setTheme} />

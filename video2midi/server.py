@@ -970,24 +970,19 @@ class Handler(BaseHTTPRequestHandler):
 		self._json(job.snapshot())
 
 	def api_live(self, jid: str) -> None:
-		"""The conversion so far. Notes come only when they changed since version ?v=.
-
-		Notes are [pitch, start, end, colour as seen, still held] with times in seconds of the video.
-		"""
+		"""How far the conversion is, with times in seconds of the video."""
 		live = self._job(jid).live
 		if live is None:
 			raise ApiError(409, 'Nothing is being converted.')
-		state = live.state()
-		if self.query.get('v') != str(state['version']):
-			state['notes'] = live.notes()
-		self._json(state)
+		self._json(live.state())
 
 	def api_live_frame(self, jid: str) -> None:
 		live = self._job(jid).live
-		data = live.jpeg() if live is not None else None
-		if data is None:
+		picture = live.picture() if live is not None else None
+		if picture is None:
 			raise ApiError(409, 'No frame has been read yet.')
-		self._send(data, 'image/jpeg')
+		# what to draw over it goes along, so the two always belong together
+		self._send(picture[0], 'image/jpeg', headers={'X-Marks': json.dumps(picture[1], separators=(',', ':'))})
 
 	def api_result(self, jid: str) -> None:
 		job = self._job(jid)
