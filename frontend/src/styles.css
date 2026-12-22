@@ -194,6 +194,11 @@ button.link { background: none; border: 0; padding: 0; color: var(--accent); tex
 .live-frame .bar.at-keys rect:not(.edge) { stroke: #fff; fill: var(--accent); fill-opacity: .6; }
 .live-frame .key rect { fill: var(--accent); stroke: #fff; stroke-width: 1.5; }
 .live-frame .key text { fill: var(--accent-text); font-family: var(--mono); font-weight: 700; dominant-baseline: central; }
+@media (max-width: 600px) {
+  .live-frame .bar rect, .live-frame .key rect { stroke-width: 1; }
+  .live-frame .bar .edge { stroke-width: 2; }
+  .live-frame .key text { display: none; }
+}
 .live-stats b { color: var(--text); }
 
 /* ---------- Detection step ---------- */
