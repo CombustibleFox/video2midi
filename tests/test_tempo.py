@@ -48,7 +48,7 @@ def test_tempo_changes_are_followed_and_written(tmp_path) -> None:
 	assert len(bpms) >= 3 and abs(bpms[0] - 90) <= 2 and abs(bpms[-1] - 84) <= 2
 	assert any(abs(b - 108) <= 2 for b in bpms)
 	# Exact timing: notes keep their times, only moved to start the file near the first note.
-	assert 2.9 < offset <= 3.0
+	assert 2.9 < offset <= 3.0 + 1e-6  # a rounding error past it is nothing: the file has whole ticks
 	assert sorted(round(n.start + offset, 6) for n in notes) == sorted(round(n.start, 6) for n in raw)
 	path = str(tmp_path / 't.mid')
 	write_midi(path, notes, tm)
