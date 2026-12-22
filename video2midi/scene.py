@@ -175,15 +175,20 @@ def _foreground(frame: np.ndarray, background: np.ndarray) -> np.ndarray:
 	return cv2.max(cv2.max(b, g), r).astype(np.float32)
 
 
-def _edges(frame: np.ndarray, background: np.ndarray, y0: int, y1: int, width: float = 9) -> np.ndarray:
+EDGES = (12.0, 4.0)  # gradients that count as the end of a bar, and those tried where none do: dim bars
+
+
+def _edges(
+	frame: np.ndarray, background: np.ndarray, y0: int, y1: int, width: float = 9, least: float = EDGES[0]
+) -> np.ndarray:
 	"""Where bars start and end: the vertical gradient of the foreground, blurred across by
 	about a key's width so sparks, smoke and noise fade and the straight ends of bars stand out.
-	Small gradients are dropped. Every 4th column."""
+	Gradients under `least` are dropped. Every 4th column."""
 	fg = _foreground(frame[y0:y1], background[y0:y1])
 	k = int(max(3, width)) | 1
 	fg = cv2.blur(fg, (k, 1))[:, ::4]
 	g = np.diff(fg, axis=0)
-	return np.sign(g) * np.maximum(np.abs(g) - 12, 0)
+	return np.sign(g) * np.maximum(np.abs(g) - least, 0)
 
 
 def _cost(ea: np.ndarray, eb: np.ndarray, shifts: np.ndarray) -> np.ndarray:
@@ -483,25 +488,35 @@ def analyse(
 	top = kb.top
 	width = 0.8 * kb.white_width
 
-	def edges(t: float, frames: list[np.ndarray]) -> _Run | None:
-		if not (shows_keyboard(frames[0], kb, signature) and shows_keyboard(frames[-1], kb, signature)):
-			return None
-		return _Run(t, [_edges(f, clean, 0, top, width) for f in frames])
+	v, band = 0.0, (0, 0)
+	for least in EDGES:
 
-	runs = _sample(video, times, RUN, edges, steps.part(0.25, len(times)))
+		def edges(t: float, frames: list[np.ndarray], least: float = least) -> _Run | None:
+			if not (shows_keyboard(frames[0], kb, signature) and shows_keyboard(frames[-1], kb, signature)):
+				return None
+			return _Run(t, [_edges(f, clean, 0, top, width, least) for f in frames])
+
+		runs = _sample(video, times, RUN, edges, steps.part(0.25, len(times)))
+		v, band = _fall(video, runs, times, top, edges, steps)
+		if v > 0:
+			break
+	return Scene(kb, clean, v, band, top, signature, fps)
+
+
+def _fall(
+	video: Video, runs: list[_Run], times: list[float], top: int, edges: Callable, steps: _Progress
+) -> tuple[float, tuple[int, int]]:
+	"""How fast the bars fall (0: none seen) and the rows above the keys (from `top`) that move with them."""
+	fps = video.fps
 	# first guess at the speed from everything above the keys, then the rows that move with it
 	v, clarity = _speed(runs, int(top * 0.05), int(top * 0.97), fps, steps.part(0.2, len(runs)))
-	y0 = y1 = 0
-	if v > 0 and clarity > 0.1:
-		y0, y1 = _band(runs, top, v, fps)
-		steps.part(0.03)()
-		if y1 - y0 >= 24:
-			v2, clarity2 = _speed(runs, y0, y1, fps, steps.part(0.08, len(runs)))
-			if v2 > 0 and clarity2 > 0.1:
-				v = v2
-			v = _long_speed(video, times, v, (y0, y1), edges, steps.part(0.04, LONG_RUNS))
-		else:
-			v = 0.0
-	else:
-		v = 0.0
-	return Scene(kb, clean, v, (y0, y1), top, signature, fps)
+	if v <= 0 or clarity <= 0.1:
+		return 0.0, (0, 0)
+	y0, y1 = _band(runs, top, v, fps)
+	steps.part(0.03)()
+	if y1 - y0 < 24:
+		return 0.0, (y0, y1)
+	v2, clarity2 = _speed(runs, y0, y1, fps, steps.part(0.08, len(runs)))
+	if v2 > 0 and clarity2 > 0.1:
+		v = v2
+	return _long_speed(video, times, v, (y0, y1), edges, steps.part(0.04, LONG_RUNS)), (y0, y1)

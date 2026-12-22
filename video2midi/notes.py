@@ -567,6 +567,15 @@ def _nicks(d: np.ndarray, own: np.ndarray, level: np.ndarray, beside: np.ndarray
 	return nicked, reached
 
 
+def _corners(rows: np.ndarray) -> bool:
+	"""Whether a bar's cells over a few rows (distance from the background, (rows, cells)) look
+	like rounded corners and no letters: brightest in the middle, and only ever darker from there
+	to either side."""
+	peak = int(np.argmax(np.median(rows, axis=0)))
+	off = np.concatenate((np.diff(rows[:, : peak + 1], axis=1).ravel(), -np.diff(rows[:, peak:], axis=1).ravel()))
+	return 0 < peak < rows.shape[1] - 1 and bool((off >= -3).mean() >= 0.95)
+
+
 def _notches(
 	nicked: np.ndarray, d: np.ndarray, own: np.ndarray, level: np.ndarray, letters: np.ndarray, width: int
 ) -> np.ndarray:
@@ -588,7 +597,7 @@ def _notches(
 	ends = np.flatnonzero(np.diff(np.concatenate(([0], nicked.astype(np.int8), [0]))))
 	for a, b in zip(ends[::2], ends[1::2]):
 		r = a + int(np.argmin(edges[a:b]))
-		if b - a <= 2 * width + 1 and whole[r] and letters[a:b].mean() < 0.5:
+		if b - a <= 2 * width + 1 and whole[r] and (letters[a:b].mean() < 0.5 or _corners(d[a:b][:, cols])):
 			out[r] = True
 	return out
 

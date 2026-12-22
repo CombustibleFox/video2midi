@@ -196,3 +196,12 @@ def test_only_bars_count_as_the_dimmest_kind_of_bar() -> None:
 	for r in range(0, 4000, 40):
 		outlined[r : r + 3, 100:108] = outlined[r : r + 3, 140:148] = 25  # the lines between bright bars
 	assert _dimmest_bars(outlined, 45.0) is None
+
+
+def test_very_dim_bars_are_seen_falling(tmp_path) -> None:
+	scene = Scene(duration=8.0, hand_colors=((75, 47, 20), (25, 72, 36)), noise=1)
+	scene.notes = [(48 + 2 * (i % 12), 0.6 + 0.3 * i, 0.8 + 0.3 * i, int(i % 12 > 5)) for i in range(22)]
+	path = str(tmp_path / 'v.mp4')
+	render(scene, path)
+	with Video(path) as video:
+		assert analyse(video).speed == pytest.approx(scene.speed * scene.height, rel=0.01)

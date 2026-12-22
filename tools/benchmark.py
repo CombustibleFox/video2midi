@@ -109,6 +109,10 @@ def passage(style: Style, scene: Layout) -> Truth:
 		for p, s, e, t in song
 		if p in keys and style.at <= s < style.at + LENGTH - 0.5
 	)
+	# some of the files have a glitch where dozens of notes start at once: nobody plays that, and
+	# the converter drops it as a flash on purpose
+	starts = np.array([n[0] for n in notes])
+	notes = [n for n in notes if (np.abs(starts - n[0]) <= 0.05).sum() <= 12]
 	out: list[list] = []
 	last: dict[int, list] = {}
 	for s, e, p, h in notes:
