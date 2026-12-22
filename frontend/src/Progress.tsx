@@ -49,10 +49,10 @@ export default function Progress({ job, theme, isLink }: { job: JobState | null;
           <li key={s} className={i < at ? "done" : i === at ? "now" : ""}>{i < at ? "✓ " : ""}{label}</li>
         ))}
       </ul>
-      {(status === "reading" || status === "detecting") && job && (
+      {status === "reading" && job && (
         <>
           <div className="row">
-            {status === "reading" && <button type="button" onClick={cancel} disabled={cancelling}>{cancelling ? "Stopping…" : "Cancel"}</button>}
+            <button type="button" onClick={cancel} disabled={cancelling}>{cancelling ? "Stopping…" : "Cancel"}</button>
             <label className="inline" title="A rough first pass; the result is more accurate">
               <input type="checkbox" checked={pref.on} onChange={(e) => setPref({ on: e.target.checked })} /> Live preview
             </label>
