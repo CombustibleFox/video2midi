@@ -1,118 +1,101 @@
 # <img src="frontend/src/logo.svg" width="32" height="32" alt=""> video2midi
 
-Turns falling-notes piano videos (Synthesia and look-alikes) into MIDI files.
+Converts falling-notes piano videos (Synthesia and similar) to MIDI. It runs on your computer and
+opens in your browser.
 
-Paste a YouTube link or drop in a video. video2midi finds the keyboard, reads the falling
-bars and gives you a MIDI file with the left and right hand on separate tracks. It opens in
-your web browser, but everything runs on your own computer.
+![The result page](docs/screenshot.png)
 
-![The result page: the video with every detected note outlined, playback controls and editing tools](docs/screenshot.png)
+- Finds the keyboard, notes, hands and tempo automatically
+- Outlines every note over the video, and marks the ones it's unsure of
+- Lets you fix notes and play them back
+- Saves your songs
 
-- **No setup per video.** The keyboard, the keys, the hand colours and the tempo are found for you.
-- **Check it against the video.** Every note is outlined on top of the picture, and the ones the
-  program was unsure of are marked.
-- **Fix it on the spot.** Split, join, move, add or delete notes; the MIDI file updates as you go.
-- **Play it back**, one hand at a time if you like, then download both hands or just one.
-- **Come back later.** Every song you convert is saved with your fixes, ready to open again.
-
-## Get started
+## Install
 
 You need [Python](https://www.python.org/downloads/) 3.9 or newer. On Windows, tick
-**Add python.exe to PATH** while installing it.
+**Add python.exe to PATH** in the installer.
 
-1. On this page, choose **Code → Download ZIP**, and unzip it.
-2. Start video2midi:
+1. Choose **Code → Download ZIP** on this page, and unzip it.
+2. Start it:
    - **Windows:** double-click `video2midi.bat`
    - **macOS:** double-click `video2midi.command`
    - **Linux:** run `./video2midi.command`
 
-The first start installs the packages it needs, which takes a minute. Then it opens in your browser.
+The first start takes about a minute.
 
-Installing [ffmpeg](https://ffmpeg.org/download.html) too is a good idea. Without it, downloaded
-videos have no sound, and a few video formats can't be read.
+[ffmpeg](https://ffmpeg.org/download.html) is optional. Without it, downloaded videos have no sound
+and some video formats can't be read.
 
-## Convert a video
+## Use
 
-1. **Choose a video.** Drop in a file or paste a YouTube link.
-2. **Check detection.** Each key should have a small box on it. If the keyboard is in the wrong
-   place, drag across it in the picture. Choose how to split the hands, and whether to keep the
-   exact timing or snap the notes to a grid (better for sheet music).
-3. **Get the result.** Play it, look through it, and download the MIDI file.
+1. **Choose video.** Drop in a file or paste a YouTube link.
+2. **Check detection.** Every key should have a box on it. If not, drag across the keyboard.
+3. **Result.** Check the notes and download the MIDI file.
 
-### Read the result
+For sheet music, set **Timing** to 1/32 or 1/16 in step 2.
 
-The notes in the MIDI file are drawn as outlines over the video:
+### Check the notes
 
-| You see | It means |
+| You see | Meaning |
 | --- | --- |
-| A bar with an outline | The note was found |
-| A bar without an outline | A note was missed |
-| An outline without a bar | An extra note |
-| A dashed outline | The program was unsure: select it to see why |
+| Bar with an outline | Found |
+| Bar without an outline | Missed |
+| Outline without a bar | Extra |
+| Dashed outline | Unsure |
 
-### Fix notes
+### Fix the notes
 
-Click a note to select it. Shift+click or drag a box to select several.
+Click a note to select it. Shift+click or drag to select several.
 
-| Button | Key | What it does |
+| Button | Key | Action |
 | --- | --- | --- |
-| Correct | `K` | Clear the "unsure" mark and go to the next one |
-| Split | `S` | Click where one note should become two |
-| Join | `J` | Join it with the next note on the same key |
-| Start / End | `[` `]` | Move that end of the note to where the bars meet the keys |
-| Align | `C` | Line it up with the chord it belongs to |
-| Add note | `A` | Click a bar that has no outline |
-| Undo | `Ctrl+Z` | Take back the last fix |
+| Correct | `K` | Mark as correct |
+| Split | `S` | Split where you click |
+| Join | `J` | Join with the next note on the same key |
+| Start / End | `[` `]` | Move the start or end to the keyboard line |
+| Align | `C` | Align with its chord |
+| Add note | `A` | Add a note to the bar you click |
+| Undo | `Ctrl+Z` | Undo the last fix |
 
-`Space` plays and pauses, `,` and `.` step one frame (with `Shift`, one second), `N` goes to the
-next note to check, and `O` hides the outlines. The **?** button lists every shortcut.
+The **?** button lists all shortcuts. **Convert again** discards your fixes.
 
-**Convert again** starts over from the video, so it drops your fixes. It asks first.
+### Sound
 
-### Make it sound better
+The app plays a recorded grand piano. MIDI files contain no sound, so they sound different in other
+programs.
 
-A video doesn't show how hard the keys were struck, or the pedal. Two switches under the download
-button guess them. They never change the notes:
+**Pedal** adds a sustain pedal to the playback and the file. It's a guess, because videos don't show
+the pedal. Leave it off for sheet music.
 
-- **Louder melody** (on) plays the tune louder than the rest. Off, every note is equally loud.
-- **Pedal** (off) holds the sustain pedal through each chord. Leave it off for sheet music.
+### Saved songs
 
-### Your songs
+Songs are saved with their fixes in `video2midi/projects`, inside:
 
-Converted songs are listed on the start page, with your fixes and everything you can still undo.
-Each keeps a copy of its video if you dropped it in or pasted a link, so the list shows how much
-space they take. **Delete** removes a song and its copy; it never touches a video you opened from
-your own folders with the command line.
+- **Windows:** `%LOCALAPPDATA%`
+- **macOS:** `~/Library/Application Support`
+- **Linux:** `~/.local/share`
 
-They are kept in `video2midi/projects` in your system's folder for app data: `%LOCALAPPDATA%` on
-Windows, `~/Library/Application Support` on macOS, `~/.local/share` on Linux. Set `VIDEO2MIDI_HOME`
-to keep them somewhere else.
+Set `VIDEO2MIDI_HOME` to use another folder. Deleting a song also deletes the app's copy of its video.
 
-## Which videos work
+## Supported videos
 
-The video needs:
+- Bars must fall at a steady speed. Videos that only light up the keys don't work.
+- The keyboard must be seen straight on and stay in place.
+- Use 720p or better. At 360p, fast repeated notes can merge.
 
-- bars that fall at a steady speed (videos that only light up the keys don't work)
-- a keyboard seen straight on that stays in one place
+## Troubleshooting
 
-720p or better is best. At 360p, compression can erase the thin line between two quick repeats of
-a note, and they come out as one long note.
-
-## When something goes wrong
-
-| Problem | Try |
+| Problem | Solution |
 | --- | --- |
-| YouTube download fails | Use the update button the page offers, or download the video another way and drop in the file |
-| Keyboard not found | Drag across the keyboard in the picture |
-| Everything is an octave off | **Octave**, in *Check detection* |
-| Notes are missing | Raise the sensitivity, in *More options* |
-| There are extra notes | Lower the sensitivity, or raise the shortest note |
-| Both hands are on one track | **Split at a key**, if both hands have the same colour |
+| YouTube download fails | Use the update button, or download the video another way |
+| Keyboard not found | Drag across it in the picture |
+| Wrong octave | Change **Octave** in step 2 |
+| Missing notes | Raise the sensitivity in **More options** |
+| Extra notes | Lower the sensitivity, or raise the shortest note |
+| Both hands on one track | Choose **Split at a key** |
 | Too many tracks | Raise the hand colour difference, or choose **One track** |
 
 ## Command line
-
-To convert without the browser, or many videos at once:
 
 ```
 pip install -r requirements.txt
@@ -120,37 +103,29 @@ python -m video2midi song.mp4
 python -m video2midi videos/ -o midi/
 ```
 
-| Option | What it does |
+| Option | Action |
 | --- | --- |
-| `-o PATH` | Where to save: a `.mid` file, or a folder for several videos |
-| `--start T` `--end T` | Convert only part of the video, e.g. `--start 0:15` |
+| `-o PATH` | Output file, or folder for several videos |
+| `--start T` `--end T` | Convert part of the video, e.g. `--start 0:15` |
 | `--split-at C4` | Put notes below this one on a left-hand track |
-| `--single-track` | Put everything on one track |
-| `--grid 1/16` | Snap notes to a grid: `1/4`, `1/8`, `1/16` or `1/32` |
-| `--sensitivity X` | Above 1 finds fainter bars, below 1 is stricter |
-| `--octave-shift N` | Move everything up or down by octaves |
-| `--bpm N` | Set the tempo instead of finding it |
-| `--flat` | Make every note equally loud |
+| `--single-track` | Put all notes on one track |
+| `--grid 1/16` | Snap notes to `1/4`, `1/8`, `1/16` or `1/32` |
+| `--sensitivity X` | Above 1 finds more notes, below 1 fewer |
+| `--octave-shift N` | Shift by octaves |
+| `--bpm N` | Set the tempo |
 | `--pedal` | Add a sustain pedal |
 
-`python -m video2midi --help` lists the rest. Without any video, it opens the browser page.
+`--help` lists the rest.
 
 ## How it works
 
-Notes are read from the falling bars rather than from the keys lighting up, because the bars are
-sharp and show exactly when each note starts and ends.
-
-1. **Find the keyboard** in a clean picture averaged from the whole video, and name every key from
-   the pattern of black keys (`scene.py`, `keyboard.py`).
-2. **Measure how fast the bars fall** (`scene.py`).
-3. **Rebuild the piano roll.** Each moment of the music is visible in dozens of frames as it falls.
-   Taking the median of them all removes sparks, glow, hands and backgrounds (`roll.py`).
-4. **Read the notes** off the clean roll: which keys are on, where repeated notes split, and which
-   hand each belongs to by colour (`notes.py`).
-5. **Find the tempo**, following slowdowns (`tempo.py`).
-6. **Shape the sound** and write the file (`expression.py`, `midi.py`).
-
-The comments in those files explain each step in detail.
+1. Find the keyboard and name its keys (`scene.py`, `keyboard.py`).
+2. Measure how fast the bars fall (`scene.py`).
+3. Combine all frames into one clean piano roll. Each bar is seen in dozens of frames, so the median
+   removes sparks, glow and hands (`roll.py`).
+4. Read the notes and hands from the roll (`notes.py`).
+5. Find the tempo (`tempo.py`).
+6. Write the file (`pedal.py`, `midi.py`).
 
 ## Development
 
@@ -160,18 +135,14 @@ python -m pytest -n auto
 ruff check . && ruff format --check .
 ```
 
-**Changing how notes are found?** The tests say whether something broke; the benchmark says whether
-it got better. It turns songs from `midis/` into videos in 16 styles and counts the mistakes. It
-needs ffmpeg and takes several minutes the first time.
+If you change the detection, run the benchmark. It counts mistakes on test videos made from `midis/`
+in 16 styles, and needs ffmpeg.
 
 ```
-python tools/benchmark.py            # score every style
-python tools/benchmark.py --shift 1  # the same styles with other songs
-python tools/benchmark.py --help
+python tools/benchmark.py
 ```
 
-**Changing the browser page?** It is a React app in `frontend/`. The built page is committed, so
-users don't need Node.js: build it and commit `video2midi/ui/` with your change.
+If you change the page in `frontend/`, build it and commit `video2midi/ui/` too.
 
 ```
 cd frontend
@@ -179,8 +150,10 @@ npm ci
 npm run build
 ```
 
-## Credits and license
+## Credits
 
 Based on [svsdval/video2midi](https://github.com/svsdval/video2midi) by Valentin Sudakov (svsdval)
-and its contributors, including Martin Rys and Reguel Wermelinger. Licensed under the
-[GPL-3.0](LICENSE).
+and contributors, including Martin Rys and Reguel Wermelinger. License: [GPL-3.0](LICENSE).
+
+Piano sound: [Salamander Grand Piano V3](https://archive.org/details/SalamanderGrandPianoV3) by
+Alexander Holm, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/), shortened.

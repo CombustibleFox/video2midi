@@ -25,7 +25,7 @@ video2midi-gui = 'video2midi.server:gui_main'
 packages = ['video2midi']
 
 [tool.setuptools.package-data]
-video2midi = ['ui/*.html', 'ui/assets/*']  # the browser window, built from frontend/
+video2midi = ['ui/*.html', 'ui/*.txt', 'ui/assets/*']  # the browser window, built from frontend/
 
 [tool.setuptools.dynamic]
 version = { attr = 'video2midi.__version__' }
