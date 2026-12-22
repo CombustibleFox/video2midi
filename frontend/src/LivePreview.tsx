@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react";
 import { getLive, getLivePicture, LiveMarks, LiveState } from "./api";
+import KeyMark from "./KeyMark";
 import { fmtTime } from "./notes";
 
 const POLL = 350; // ms
 const MAX_HEIGHT = 440; // pixels, of the picture
 
-/** The frame being read with the bars and keys matched in it, and how far the conversion is. */
+/** The frame being read with the keys found in it, and how far the conversion is. */
 export default function LivePreview({ jobId }: { jobId: string }) {
   const [state, setState] = useState<LiveState | null>(null);
   const [shot, setShot] = useState<{ url: string; marks: LiveMarks } | null>(null);
@@ -53,8 +54,10 @@ export default function LivePreview({ jobId }: { jobId: string }) {
     <div className="live" aria-live="off">
       {shot && (
         <div className="live-frame" style={{ maxWidth: (MAX_HEIGHT * shot.marks.width) / shot.marks.height }}>
-          <img src={shot.url} alt="The video, with each bar and the key it reaches marked" />
-          <Marks {...shot.marks} />
+          <img src={shot.url} alt="The video, with the keys being played lit up" />
+          <svg viewBox={`0 0 ${shot.marks.width} ${shot.marks.height}`} aria-hidden="true">
+            {shot.marks.keys.map(([x0, x1, y0, y1, name]) => <KeyMark key={name} {...{ x0, x1, y0, y1, name }} width={shot.marks.width} />)}
+          </svg>
         </div>
       )}
       <p className="muted small live-stats">
@@ -70,23 +73,3 @@ export default function LivePreview({ jobId }: { jobId: string }) {
 }
 
 const fmtClock = (s: number) => (s < 60 ? `${Math.max(1, Math.round(s))} s` : `${Math.floor(s / 60)} min ${Math.round(s % 60)} s`);
-
-function Marks({ width, height, line, bars, keys }: LiveMarks) {
-  return (
-    <svg viewBox={`0 0 ${width} ${height}`} aria-hidden="true">
-      <line className="line" x1={0} x2={width} y1={line} y2={line} />
-      {bars.map(([x0, x1, y0, y1, atKeys], i) => (
-        <g key={i} className={atKeys ? "bar at-keys" : "bar"}>
-          <rect className="edge" x={x0} y={y0} width={x1 - x0} height={y1 - y0} />
-          <rect x={x0} y={y0} width={x1 - x0} height={y1 - y0} />
-        </g>
-      ))}
-      {keys.map(([x0, x1, y0, y1, name]) => (
-        <g key={name} className="key">
-          <rect x={x0} y={y0} width={x1 - x0} height={y1 - y0} />
-          <text transform={`translate(${(x0 + x1) / 2} ${y1 - 4}) rotate(-90)`} fontSize={Math.min(12, (x1 - x0) * 0.95)}>{name}</text>
-        </g>
-      ))}
-    </svg>
-  );
-}

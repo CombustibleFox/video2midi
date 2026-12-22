@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { editNotes, NoteEdit, NoteOut, Result, viewFrameUrl } from "./api";
+import KeyMark from "./KeyMark";
 import { frameOf } from "./prepare";
-import { fmtTime, noteName } from "./notes";
+import { isBlack, fmtTime, noteName } from "./notes";
 import { IconAlign, IconCheck, IconEnd, IconEye, IconEyeOff, IconFlag, IconFrameBack, IconFrameFwd, IconHelp, IconJoin, IconNext, IconPause, IconPlay, IconPlus, IconPrev, IconScissors, IconStart, IconToStart, IconTrash, IconUndo } from "./Icons";
 
 interface Props {
@@ -414,6 +415,7 @@ export default function CompareView({ jobId, res, time, duration, playing, color
       if (note.start <= tf + 0.5 / fps) held.push({ note, i });
     });
   }
+  held.sort((a, b) => Number(isBlack(a.note.pitch)) - Number(isBlack(b.note.pitch))); // black keys lie on top
   const color = (note: NoteOut) => colors[note.track] ?? colors[0] ?? "#4cc38a";
   const hand = (note: NoteOut) => res.tracks[note.track]?.name.toLowerCase() ?? "";
   const label = (note: NoteOut) => `${noteName(note.pitch)}${res.tracks.length > 1 ? ` · ${hand(note)}` : ""}`;
@@ -472,7 +474,7 @@ export default function CompareView({ jobId, res, time, duration, playing, color
               {held.map(({ note, i }) => {
                 const k = byPitch.get(note.pitch)!;
                 const [a, b] = k.black ? view.black_rows : view.white_rows;
-                return <rect key={`k${i}`} x={k.x0} y={a} width={k.x1 - k.x0} height={b - a} fill={color(note)} opacity={0.55} />;
+                return <KeyMark key={`k${i}`} x0={k.x0} x1={k.x1} y0={a} y1={b} name={noteName(note.pitch)} width={W} color={color(note)} />;
               })}
               {bars.map(({ note, i, x, w, top, bottom }) => (
                 <g key={i} className={"mnote" + (picks.includes(i) ? " sel" : "")}

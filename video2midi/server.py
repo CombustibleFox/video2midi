@@ -510,8 +510,8 @@ def view_json(job: Job) -> dict:
 		'rows': [y0, y1],
 		'hit': int(info.get('hit', kb.top)),
 		'speed': float(info.get('speed', 0.0)),
-		'white_rows': list(kb.white_rows),
-		'black_rows': list(kb.black_rows),
+		'white_rows': [kb.top, kb.bottom],
+		'black_rows': [kb.top, kb.black_bottom],
 		'keys': [{'pitch': k.note, 'black': k.black, 'x0': k.x0, 'x1': k.x1} for k in kb.keys],
 	}
 

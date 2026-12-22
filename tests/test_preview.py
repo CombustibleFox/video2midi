@@ -42,10 +42,10 @@ def test_preview_follows_the_conversion(tmp_path) -> None:
 	assert live.picture()[0][:2] == b'\xff\xd8'
 
 
-def test_bars_are_marked_on_the_picture(tmp_path) -> None:
+def test_keys_light_up_on_the_picture(tmp_path) -> None:
 	scene = Scene(duration=3.0)
-	# at 1.5 s: C4 is being played, F#4 is on its way down, and C6 comes after what is in view
-	scene.notes = [(60, 1.0, 2.0, 0), (66, 2.0, 2.4, 1), (84, 8.0, 9.0, 1)]
+	# at 1.5 s: C4 and F#4 are being played, and C6 is on its way down
+	scene.notes = [(66, 1.0, 2.0, 1), (60, 1.0, 2.0, 0), (84, 2.0, 2.4, 1)]
 	video = str(tmp_path / 'v.mp4')
 	render(scene, video)
 	with Video(video) as v:
@@ -58,14 +58,11 @@ def test_bars_are_marked_on_the_picture(tmp_path) -> None:
 			live.add(t, frame)
 		_, marks = live.picture()
 	scale = marks['width'] / scene.width
-	assert [k[4] for k in marks['keys']] == ['C4']
-	(x0, x1, _, y1, reached), (x2, x3, y2, y3, waiting) = marks['bars']
-	assert reached and not waiting and abs(y1 - marks['line']) <= 2
-	for (a, b), note in (((x0, x1), 60), ((x2, x3), 66)):
+	assert [k[4] for k in marks['keys']] == ['C4', 'F#4']  # black keys last: they lie on top
+	for (x0, x1, y0, y1, _), note, bottom in zip(marks['keys'], (60, 66), (kb.bottom, kb.black_bottom)):
 		key = kb.key_at(note)
-		assert abs(a - key.x0 * scale) < 1 and abs(b - key.x1 * scale) < 1
-	fall = scene.speed * marks['height']  # pixels per second
-	assert abs((marks['line'] - y3) - 0.5 * fall) < 0.05 * fall and abs((y3 - y2) - 0.4 * fall) < 0.05 * fall
+		want = [key.x0, key.x1, kb.top, bottom]
+		assert all(abs(a - b * scale) < 0.1 for a, b in zip((x0, x1, y0, y1), want))
 
 
 def test_preview_ignores_sparks(tmp_path) -> None:
