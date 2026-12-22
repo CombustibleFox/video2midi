@@ -118,8 +118,50 @@ def _threshold(d: np.ndarray, sensitivity: float) -> float:
 	m1 = (np.sum(hist * centres) - np.cumsum(hist * centres)) / np.maximum(w1, 1)
 	between = w0 * w1 * (m0 - m1) ** 2
 	t = float(centres[int(np.argmax(between))])
+	dim = _dimmest_bars(d, t)
+	if dim is not None:
+		t = min(t, 0.6 * dim)
 	t = float(np.clip(t, floor, 45.0))
 	return t / max(sensitivity, 0.2)
+
+
+SIDE_CELLS = 6  # cells from the middle of a bar to well outside it
+STILL_ROWS = 5  # rows either way over which a bar, unlike its outline, looks the same
+
+
+def _dimmest_bars(d: np.ndarray, t: float) -> float | None:
+	"""Distance from the background of the dimmest kind of bar, if that is under or near the
+	threshold `t`: with one bright and one dark hand, or black keys' bars in a darker shade, the
+	widest valley can lie between two kinds of bar instead of between background and bars. A kind
+	of bar is a pile of samples, where the light around bars only thins out with distance. Cells
+	at the edge of a bar, partly covered by it, make piles too, and so do the outlines of bars: only
+	the cells about as far from the background as any two cells either way, and that stay so for a
+	few rows, count. A picture behind the bars fades in and out across the keys, where a bar ends
+	within a key's width (SIDE_CELLS)."""
+	still = np.ones((2 * STILL_ROWS + 1, 1), np.uint8)
+	some = []
+	for a in np.linspace(0, max(0, len(d) - 400), 20).astype(int) if len(d) > 8000 else range(0, len(d), 400):
+		part = np.ascontiguousarray(d[a : a + 400], np.float32)
+		core = part >= 0.9 * cv2.dilate(part, np.ones((1, 5), np.uint8))
+		core &= cv2.dilate(part, still) - cv2.erode(part, still) <= 0.15 * part
+		core &= cv2.erode(part, np.ones((1, 2 * SIDE_CELLS + 1), np.uint8)) <= 0.35 * part
+		some.append(part[core & (part > 4)])
+	some = np.concatenate(some)
+	hist, edges = np.histogram(np.clip(some, 0, 120), bins=240, range=(0, 120))
+	centres = (edges[:-1] + edges[1:]) / 2
+	sm = np.convolve(hist.astype(float), np.ones(5) / 5, 'same')
+	out = centres > 12
+	total = sm[out].sum()
+	step = centres[1] - centres[0]
+	near = int(round(4 / step))
+	for i in np.flatnonzero(out & (centres < 1.6 * t)):
+		a, b = max(0, i - near), min(len(sm), i + near + 1)
+		if sm[i] < sm[a:b].max():
+			continue
+		before = sm[int(np.searchsorted(centres, 8.0)) : i + 1].min()
+		if sm[i] >= 3 * max(before, 1.0) and sm[a:b].sum() >= 0.02 * total:
+			return float(centres[i])
+	return None
 
 
 def _fill_outlines(p: np.ndarray, cells_per_key: float, info: dict) -> np.ndarray:
@@ -127,8 +169,9 @@ def _fill_outlines(p: np.ndarray, cells_per_key: float, info: dict) -> np.ndarra
 	bar: enclosed, and no wider than a key. When such holes make up a good part of the bars,
 	the video is drawn that way and the holes are filled; otherwise nothing changes (a gap
 	enclosed by other bars must stay a gap)."""
-	mask = (p > 0.5).astype(np.uint8)
-	on = int(mask.sum())
+	# (a thin line at a corner may cover only part of a cell, and must not leave the outline open)
+	mask = (p > 0.25).astype(np.uint8)
+	on = int((p > 0.5).sum())
 	if on == 0:
 		return p
 	_, labels, st, _ = cv2.connectedComponentsWithStats(1 - mask, connectivity=4)
@@ -374,8 +417,9 @@ def _seams(
 	width: int,
 	letters: np.ndarray | None = None,
 	level: np.ndarray | None = None,
-	depth: float = 10.0,
+	depth: float | None = None,
 	cells: np.ndarray | None = None,
+	across: np.ndarray | None = None,
 ) -> np.ndarray:
 	"""Rows (of `lab`: a key's own cells, (rows, cells, 3)) crossed by a narrow dark line, no
 	more than `width` rows tall, over nearly all of the cells and in a darker shade of the bar
@@ -384,7 +428,9 @@ def _seams(
 
 	A note name printed across a narrow bar has a dark outline that crosses the whole bar too,
 	but it is uneven like them (`letters`, see _uneven), and one side of it is the letters,
-	where a bar is even and solid (`level`: the key's bar probability per row)."""
+	where a bar is even and solid (`level`: the key's bar probability per row). Close to a name
+	only lines that reach both edges of the bar count (`across`, see _nicks): a letter's strokes
+	may cross its middle."""
 	n = len(lab)
 	if lab.shape[1] == 0 or n < 3:
 		return np.zeros(n, bool)
@@ -409,6 +455,8 @@ def _seams(
 	light = np.ascontiguousarray(lab[..., 0], np.float32)
 	kernel = np.ones((2 * width + 1, 1), np.uint8)
 	closed = cv2.morphologyEx(light, cv2.MORPH_CLOSE, kernel, borderType=cv2.BORDER_REPLICATE)
+	if depth is None:
+		depth = _seam_depth(closed - light, level)
 	seam = ((closed - light) > depth).mean(axis=1) >= 0.75
 	if not seam.any():
 		return rounded
@@ -424,11 +472,137 @@ def _seams(
 	if letters is None or level is None or not seam.any():
 		return seam | rounded
 	# Otherwise the line between two bars is even, where the outline of letters follows their
-	# shapes, and the bars on both sides of it are plain and solid.
+	# shapes, and the bars on both sides of it are plain and solid: at least for a few rows, as the
+	# next note's name can start just above its bar's end. The outline of a name has its letters
+	# right beside it.
 	seam &= ~(letters | np.roll(letters, 1) | np.roll(letters, -1))
+	plain = ~letters & (level >= 0.7) & ((closed - light) < 0.5 * depth).all(axis=1)
 	for sign in (-1, 1):
-		seam &= (sides(letters, sign).mean(axis=1) < 0.5) & (np.median(sides(level, sign), axis=1) >= 0.7)
+		far = (sides(letters, sign).mean(axis=1) < 0.5) & (np.median(sides(level, sign), axis=1) >= 0.7)
+		seam &= far if across is None else far | (across & _plain_beside(seam, plain, letters, width, sign))
+	if across is not None:
+		reach = np.ones((6 * width + 1, 1), np.uint8)
+		seam &= across | (cv2.dilate(letters.astype(np.uint8)[:, None], reach)[:, 0] == 0)
 	return seam | rounded
+
+
+SEAM_DEPTH = (4.0, 10.0)  # how much darker (CIE Lab lightness) a line between two bars is, at least
+
+
+def _seam_depth(dips: np.ndarray, level: np.ndarray | None) -> float:
+	"""How deep a dark line across a key's bars must be to be the line between two of them. The
+	roll is the median of many looks, so the plain part of a bar is nearly noiseless and a shallow
+	line on it (dim bars, small videos) is still a line; textured bars need a deeper one.
+	`dips`: how much darker each cell is than the bar just around it."""
+	low, high = SEAM_DEPTH
+	bar = _solid(level) if level is not None else None
+	if bar is None or bar.sum() < 50:
+		return high
+	return float(np.clip(6 * np.percentile(np.median(dips[bar], axis=1), 80), low, high))
+
+
+def _plain_beside(seam: np.ndarray, plain: np.ndarray, letters: np.ndarray, width: int, sign: int) -> np.ndarray:
+	"""Seam rows followed (going `sign` rows at a time) by two plain rows of bar before any letters."""
+	n = len(seam)
+	out = np.zeros(n, bool)
+	for r in np.flatnonzero(seam):
+		run = 0
+		for i in range(1, 2 * width + 2):
+			at = r + sign * i
+			if not 0 <= at < n or letters[at]:
+				break
+			run = run + 1 if plain[at] else 0
+			if run == 2:
+				out[r] = True
+				break
+	return out
+
+
+NOTCH = 0.15  # share of a bar's contrast its edges lose, at least, where two rounded bars meet
+NOTCH_LEAST = 4.0  # and how much darker (CIE Lab distance from the background) they are
+
+
+def _solid(level: np.ndarray) -> np.ndarray:
+	"""Rows where a key's bar is as sure as its bars get (`level`: bar probability per row): cells
+	its bars only partly cover keep that below 1 on some keys."""
+	on = level[level >= 0.5]
+	return level >= 0.9 * (np.percentile(on, 90) if len(on) else 1.0)
+
+
+def _nicks(d: np.ndarray, own: np.ndarray, level: np.ndarray, beside: np.ndarray, width: int) -> tuple[np.ndarray, np.ndarray]:
+	"""Rows where both edges of a key's bar are nicked, and rows where a dark line reaches them.
+
+	`d`: distance of every cell of the roll from the background; `own`: the key's cells; `beside`:
+	rows where a key next to it has a bar. An edge is nicked where the key's outer cell, or the one
+	just outside it (a bar can be wider than the cells that are the key's alone), briefly loses a
+	good part of its contrast; a line reaches the edge where the outermost cell the bar touches does."""
+	n = len(d)
+	cols = np.flatnonzero(own)
+	solid = _solid(level)
+	if len(cols) < 4 or solid.sum() < 3:
+		return np.zeros(n, bool), np.zeros(n, bool)
+	kernel = np.ones((2 * width + 1, 1), np.uint8)
+	usual = float(np.median(d[solid][:, cols[1:-1]]))
+	nicked, reached = np.ones(n, bool), np.ones(n, bool)
+	for cells in ((cols[0], cols[0] - 1), (cols[-1], cols[-1] + 1)):
+		either, last = np.zeros(n, bool), np.zeros(n, bool)
+		for i, c in enumerate(cells):
+			if not 0 <= c < d.shape[1]:
+				continue
+			edge = np.ascontiguousarray(d[:, c : c + 1], np.float32)
+			full = float(np.median(edge[solid]))
+			if full < 0.3 * usual:  # the bar does not reach there
+				continue
+			edge = np.minimum(edge, full)  # the bar between two bright letters is not a nick
+			closed = cv2.morphologyEx(edge, cv2.MORPH_CLOSE, kernel, borderType=cv2.BORDER_REPLICATE)
+			dip = (closed - edge)[:, 0] >= max(NOTCH * full, NOTCH_LEAST)
+			if i:
+				dip &= ~beside
+			either |= dip
+			last = dip
+		# the two edges may dip a row apart
+		grow = np.ones((3, 1), np.uint8)
+		nicked &= cv2.dilate(either.astype(np.uint8)[:, None], grow)[:, 0] > 0
+		reached &= cv2.dilate(last.astype(np.uint8)[:, None], grow)[:, 0] > 0
+	return nicked, reached
+
+
+def _notches(
+	nicked: np.ndarray, d: np.ndarray, own: np.ndarray, level: np.ndarray, letters: np.ndarray, width: int
+) -> np.ndarray:
+	"""Rows where both edges of a key's bar are nicked at once (`nicked`, see _nicks) while its
+	middle stays solid: the corners of two rounded bars that meet. Glow, or cells wider than the
+	corners, can keep the nicks from ever looking like background (see `rounded` in _seams). A bar
+	beside this one only ever changes one edge, and a name wider than the bar leaves its middle
+	uneven (`letters`)."""
+	out = np.zeros(len(d), bool)
+	if not nicked.any():
+		return out
+	cols = np.flatnonzero(own)
+	middle = np.median(d[:, cols[1:-1]], axis=1)
+	whole = middle > 0.6 * float(np.median(middle[_solid(level)]))
+	# inside solid bar, not at the end of one
+	whole &= cv2.erode(np.ascontiguousarray(level[:, None], np.float32), np.ones((2 * width + 3, 1), np.uint8))[:, 0] >= 0.6
+	# one row for each notch, its deepest; corners make a few rows of a wide bar uneven, a name all
+	edges = d[:, cols[0]] + d[:, cols[-1]]
+	ends = np.flatnonzero(np.diff(np.concatenate(([0], nicked.astype(np.int8), [0]))))
+	for a, b in zip(ends[::2], ends[1::2]):
+		r = a + int(np.argmin(edges[a:b]))
+		if b - a <= 2 * width + 1 and whole[r] and letters[a:b].mean() < 0.5:
+			out[r] = True
+	return out
+
+
+def _bright_seams(light: np.ndarray, width: int) -> np.ndarray:
+	"""In videos that draw bars as outlines only, the line between two bars of a key is a bright one
+	across their dark insides (`light`: lightness of the key's cells)."""
+	n = len(light)
+	if light.shape[1] < 4:
+		return np.zeros(n, bool)
+	inner = np.ascontiguousarray(light[:, 1:-1], np.float32)
+	kernel = np.ones((2 * width + 3, 1), np.uint8)
+	opened = cv2.morphologyEx(inner, cv2.MORPH_OPEN, kernel, borderType=cv2.BORDER_REPLICATE)
+	return ((inner - opened) > SEAM_DEPTH[1]).mean(axis=1) >= 0.75
 
 
 def detect(roll: Roll, kb: Keyboard, settings: Settings, info: dict | None = None) -> list[Note]:
@@ -478,7 +652,16 @@ def detect(roll: Roll, kb: Keyboard, settings: Settings, info: dict | None = Non
 		own = owns[k]
 		level = p[:, own].mean(axis=1)
 		letters = _uneven(lab[:, own, 0], level)
-		seam = _seams(lab[:, own], seam_rows, letters, level, cells=p[:, own])
+		if info.get('outlined'):
+			letters = np.zeros(n, bool)  # the outlines would pass for letters
+			seam = _bright_seams(lab[:, own, 0], seam_rows)
+		else:
+			beside = states[:, [j for j in (k - 2, k - 1, k + 1, k + 2) if 0 <= j < len(kb.keys)]].any(axis=1)
+			nicked, across = _nicks(d, own, level, beside, seam_rows)
+			seam = _seams(lab[:, own], seam_rows, letters, level, cells=p[:, own], across=across)
+			# (the rows beside a dark line are a little nicked too)
+			lines = cv2.dilate(seam.astype(np.uint8)[:, None], np.ones((2 * seam_rows + 1, 1), np.uint8))[:, 0] > 0
+			seam |= _notches(nicked & ~lines, d, own, level, letters, seam_rows)
 		named = _named_short(k, states, level, letters, geo.cover, own, min_rows, 2 * letter_rows) if letter_rows else None
 		by_name = named
 		lit = None
@@ -549,7 +732,11 @@ def detect(roll: Roll, kb: Keyboard, settings: Settings, info: dict | None = Non
 		):
 			glows += 1
 			continue
-		bgr = np.median(roll.colors[a:b][:, owns[k]].reshape(-1, 3), axis=0)
+		look = roll.colors[a:b][:, owns[k]].reshape(-1, 3)
+		if info.get('outlined'):  # the colour is in the outline, not the dark inside
+			far = d[a:b][:, owns[k]].ravel()
+			look = look[far >= np.percentile(far, 85)]
+		bgr = np.median(look, axis=0)
 		notes.append(
 			Note(kb.keys[k].note, float(times[a]), float(times[b - 1] + roll.step), tuple(int(x) for x in bgr), doubt=why)
 		)
@@ -1312,6 +1499,9 @@ def _by_colour_in_parts(notes: list[Note], parts: list[np.ndarray], settings: Se
 	return notes
 
 
+HAND_SHARE = 0.04  # share of the notes a colour needs to be a hand's
+
+
 def _by_colour(notes: list[Note], settings: Settings, info: dict) -> list[Note]:
 	"""Tracks by the colours of the bars (one palette for the whole of `notes`), ordered from
 	the lowest to the highest."""
@@ -1324,11 +1514,11 @@ def _by_colour(notes: list[Note], settings: Settings, info: dict) -> list[Note]:
 	# peaks of the circular hue histogram
 	hist, _ = np.histogram(hue[colored], bins=72, range=(0, 360))
 	hist = hist.astype(float)
-	sm = np.convolve(np.concatenate((hist[-3:], hist, hist[:3])), np.ones(5) / 5, 'same')[3:-3]
+	sm = np.convolve(np.concatenate((hist[-3:], hist, hist[:3])), np.ones(5), 'same')[3:-3]
 	peaks = []
 	tol = settings.hue_tolerance
 	for i in np.argsort(-sm):
-		if sm[i] < 0.03 * colored.sum():
+		if sm[i] < max(2, HAND_SHARE * colored.sum()):  # (five bins together: 25 degrees)
 			break
 		c = i * 5 + 2.5
 		if all(min(abs(c - p), 360 - abs(c - p)) >= tol for p in peaks):

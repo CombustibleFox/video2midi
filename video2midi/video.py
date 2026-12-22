@@ -68,6 +68,18 @@ class Video:
 		frames = self.run(t, 2)
 		return (frames[0], frames[1]) if frames else None
 
+	def apart(self, t: float, gap: int) -> list[np.ndarray] | None:
+		"""The frame at `t` seconds and the one `gap` frames later, or None if the video ends first."""
+		self._cap.set(cv2.CAP_PROP_POS_FRAMES, int(t * self.fps))
+		ok, first = self._cap.read()
+		if not ok or first is None:
+			return None
+		for _ in range(gap - 1):
+			if not self._cap.grab():
+				return None
+		ok, last = self._cap.read()
+		return [first, last] if ok and last is not None else None
+
 	def frames(self, start: float = 0.0, end: float | None = None) -> Iterator[tuple[float, np.ndarray]]:
 		"""Yield `(seconds, frame)` sequentially from `start` to `end`."""
 		first = int(round(start * self.fps))

@@ -165,7 +165,9 @@ bars closely, they help tell repeated notes apart (step 6).
 3. **Measure the fall.** Runs of consecutive frames from across the video are compared
    to find how fast the bars fall, in pixels per second, and which band of rows above the
    keyboard moves rigidly with them (the rows of sparks, glow, hands, logos and text
-   that stay put are left out). Each frame is kept only as the edges of what moves above
+   that stay put are left out). The speed is then measured again over most of the fall: being
+   1% off is several pixels by the top of the picture, enough to blur away the thin lines
+   between repeated notes. Each frame is kept only as the edges of what moves above
    the keys: hundreds of whole frames would take gigabytes.
 4. **Rebuild the piano roll.** A pixel *d* rows above the keys in the frame shown at time
    *t* shows what reaches the keys at *t + d / speed*. So every row of the band, in every
@@ -176,7 +178,8 @@ bars closely, they help tell repeated notes apart (step 6).
    clean piano roll with one row per pixel the bars fall.
 5. **Find the bars.** Every cell is compared with the background behind the bars (CIE
    Lab), learnt over time and for each cell, so lines drawn behind the bars and uneven
-   lighting cancel out. The threshold is learnt from the video. Hollow, outlined bars are
+   lighting cancel out. The threshold is learnt from the video, from the dimmest kind of bar in
+   it, so a dark hand beside a bright one is not lost. Hollow, outlined bars are
    filled in. How wide the bars are against the keys is learnt too, and the bars present
    in each row are worked out key by key (a Viterbi pass along the keyboard), so the
    glow at a bar's edge or a neighbour's bar is not taken for another note. Glow that
@@ -188,8 +191,10 @@ bars closely, they help tell repeated notes apart (step 6).
    as a black key's bar with a dark outline that crosses it like the border between two
    bars: letters make the bar uneven across, a border or a gap does not, and a name is
    never taller than about a key's width. Quick repeats of one key (1/32, 1/64) are split
-   at the outline, dark seam or glow-filled gap between their bars, or where the bars'
-   rounded corners meet. Most renderers also let a key go dark, if only for a frame, before
+   at the outline, dark seam or glow-filled gap between their bars (a bright line, where bars
+   are drawn as outlines only), or where the bars' rounded corners meet and nick both edges of
+   the bar at once. How deep such a line must be follows how even the bars are, so faint lines
+   count on plain bars. Most renderers also let a key go dark, if only for a frame, before
    it is struck again: if a video's key lights agree with its bars (90% of the time, away
    from the bars' ends), a bar whose key goes dark in the middle is cut at the dimmest rows
    there. Very short notes hidden under their names are still found. Some tutorials print
@@ -282,6 +287,14 @@ The tests render synthetic videos with known notes, including full and cropped
 keyboards, two hands, outlined bars, glow bleed, particles, watermarks, intros and
 low-contrast colours, and check that every note comes back at the right time. `tests/test_server.py`
 drives the browser window's server through a whole conversion.
+
+`python tools/benchmark.py` measures note detection instead of testing it: it renders passages of
+the songs in `midis/` in 16 styles (one colour, glow and sparks, printed names, hollow bars, dim
+bars, 360p, 60 fps, hands over the keys...), squeezes them through H.264 as a video site does
+(this needs ffmpeg), and counts the notes missed, added and given to the wrong hand. Run it before and after
+changing how notes are found; `--misses` lists every mistake, `--rolls` is much faster when only
+`notes.py` changed, and `--shift 1` (or 2, 3...) pairs the styles with other songs, to check that a
+change was not just fitted to the ones above.
 
 The browser page is a React app in `frontend/`. Its built files are committed in
 `video2midi/ui/`, so people running video2midi don't need Node.js. After changing it:

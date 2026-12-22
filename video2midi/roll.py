@@ -219,7 +219,9 @@ class RollBuilder:
 			return Roll(self.step, 0.0, np.zeros((0, self.ncells, 3), np.uint8), np.zeros(0, np.int64), self.edges)
 		colors = np.concatenate(self.out_colors)
 		counts = np.concatenate(self.out_counts)
-		t0 = (self.out_first or 0) * self.px / self.v
+		# a row's time is when its near edge reaches the keys: half a pixel before the middle of the
+		# pixels it was read from, and half a row before the row's own middle
+		t0 = ((self.out_first or 0) * self.px - 0.5 - 0.5 * self.px) / self.v
 		# drop the rows never seen at the ends
 		seen = np.flatnonzero(counts > 0)
 		if len(seen):

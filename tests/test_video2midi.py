@@ -16,6 +16,7 @@ from synth import Scene, layout, random_notes, render
 from video2midi import Options, Settings, convert
 from video2midi.cli import main, parse_time
 from video2midi.keyboard import find_keyboard, note_name, parse_note
+from video2midi.memory import release
 from video2midi.midi import read_midi, write_midi
 from video2midi.notes import Note
 
@@ -248,6 +249,4 @@ def test_gui_finds_keyboard_and_converts(tmp_path) -> None:
 
 
 def test_memory_is_handed_back_after_a_step() -> None:
-	from video2midi.memory import release
-
 	release()  # whatever the platform, it must not fail

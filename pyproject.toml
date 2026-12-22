@@ -57,6 +57,9 @@ ignore = [
 	'RUF046',  # int(round(x)) is deliberate: x is often a numpy float
 ]
 
+[tool.ruff.lint.per-file-ignores]
+'tools/*' = ['E402']  # they put the project on the path before importing it
+
 [tool.ruff.lint.flake8-quotes]
 inline-quotes = 'single'
 multiline-quotes = 'double'

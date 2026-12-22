@@ -88,8 +88,9 @@ def _sample(
 	count: int,
 	keep: Callable[[float, list[np.ndarray]], Any],
 	tick: Callable[[], None] = lambda: None,
+	gap: int = 0,
 ) -> list:
-	"""keep(t, frames) of `count` frames from each time (left out where the video ends first, or
+	"""keep(t, frames) of `count` frames (or, with `gap`, of two frames that far apart) from each time (left out where the video ends first, or
 	keep gives None), calling tick after each. Each worker takes every WORKERS-th time with its
 	own copy of the video: going to a time decodes from the key frame before it, which is most
 	of the work. Only what keep makes of the frames is held: a full picture is several MB."""
@@ -98,7 +99,7 @@ def _sample(
 		out = []
 		with Video(video.path) as own:
 			for i in range(part, len(times), WORKERS):
-				frames = own.run(times[i], count)
+				frames = own.apart(times[i], gap) if gap else own.run(times[i], count)
 				kept = None if frames is None else keep(times[i], frames)
 				tick()
 				if kept is not None:
@@ -108,7 +109,7 @@ def _sample(
 	if WORKERS == 1:
 		found = []
 		for i, t in enumerate(times):
-			frames = video.run(t, count)
+			frames = video.apart(t, gap) if gap else video.run(t, count)
 			kept = None if frames is None else keep(t, frames)
 			tick()
 			if kept is not None:
@@ -337,6 +338,41 @@ def _speed(runs: list[_Run], y0: int, y1: int, fps: float, tick: Callable[[], No
 	return v, clarity
 
 
+LONG_FALL = 0.6  # share of the band's height bars are followed over to measure their speed
+LONG_RUNS = 16  # places in the video they are followed at
+LONG_SPREAD = 0.012  # how far apart (share of the speed) half of those measurements may lie
+
+
+def _long_speed(
+	video: Video, times: list[float], v: float, band: tuple[int, int], edges: Callable, tick: Callable[[], None]
+) -> float:
+	"""The speed `v`, measured again over most of the fall. A run of frames only sees the bars
+	move a little way, and being 1% off there puts the looks at one moment of the music several
+	pixels apart by the top of the band, which blurs away the thin lines between repeated notes."""
+	y0, y1 = band
+	gap = int(LONG_FALL * (y1 - y0) / v * video.fps)
+	if gap < 1.5 * RUN:
+		return v
+	dt = gap / video.fps
+	picked = times[:: max(1, len(times) // LONG_RUNS)]
+
+	def measure(t: float, frames: list[np.ndarray]) -> float | None:
+		run = edges(t, frames)
+		if run is None:
+			return None
+		ea, eb = _moving_rows(*(e[y0 : y1 - 1] for e in run.edges))
+		s = _best_shift(ea, eb, v * dt, max(4.0, 0.02 * v * dt))
+		return None if s is None else s / dt
+
+	found = _sample(video, picked, 2, measure, tick, gap=gap)
+	if len(found) < 4:
+		return v
+	low, mid, high = np.percentile(found, [25, 50, 75])
+	if DEBUG:
+		print(f'  long fall: {len(found)} measured over {gap} frames, {low:.2f} {mid:.2f} {high:.2f}, was {v:.2f}')
+	return float(mid) if high - low <= LONG_SPREAD * mid else v
+
+
 def _band(runs: list[_Run], top: int, v: float, fps: float) -> tuple[int, int]:
 	"""Rows above the keyboard whose content falls rigidly at v pixels per second.
 
@@ -460,9 +496,10 @@ def analyse(
 		y0, y1 = _band(runs, top, v, fps)
 		steps.part(0.03)()
 		if y1 - y0 >= 24:
-			v2, clarity2 = _speed(runs, y0, y1, fps, steps.part(0.12, len(runs)))
+			v2, clarity2 = _speed(runs, y0, y1, fps, steps.part(0.08, len(runs)))
 			if v2 > 0 and clarity2 > 0.1:
 				v = v2
+			v = _long_speed(video, times, v, (y0, y1), edges, steps.part(0.04, LONG_RUNS))
 		else:
 			v = 0.0
 	else:
