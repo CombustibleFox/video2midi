@@ -9,16 +9,16 @@ import { refreshJob } from "./useJob";
 const STAGES: [string, string][] = [
   ["downloading", "Download"],
   ["finding", "Find keyboard"],
-  ["reading", "Read every frame"],
+  ["reading", "Read video"],
   ["detecting", "Find notes"],
 ];
 
 const TITLES: Record<string, string> = {
-  queued: "Getting ready",
-  downloading: "Downloading the video",
-  finding: "Looking for the keyboard",
-  reading: "Reading the falling bars in every frame",
-  detecting: "Finding the notes",
+  queued: "Starting",
+  downloading: "Downloading",
+  finding: "Finding the keyboard",
+  reading: "Reading the video",
+  detecting: "Finding notes",
 };
 
 export default function Progress({ job, theme, isLink }: { job: JobState | null; theme: ThemeInfo; isLink: boolean }) {
@@ -36,7 +36,7 @@ export default function Progress({ job, theme, isLink }: { job: JobState | null;
   };
   return (
     <div className="card progress" role="status" aria-live="polite">
-      <h2>{TITLES[status] ?? status}…</h2>
+      <h2>{TITLES[status] ?? status}…{pct > 0 && pct < 100 && ` ${pct}%`}</h2>
       <div className={"track" + (theme.playful ? " playful" : "")} role="progressbar" aria-label={TITLES[status] ?? status}
         aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}>
         <div className="fill" style={{ width: `${pct}%` }} />
@@ -44,7 +44,6 @@ export default function Progress({ job, theme, isLink }: { job: JobState | null;
           <div className="rider" style={{ left: `${pct}%` }}><Mascot kind={theme.playful} size={44} /></div>
         )}
       </div>
-      <p className="muted">{job?.message} {pct > 0 && pct < 100 && <strong>{pct}%</strong>}</p>
       <ul className="stages">
         {stages.map(([s, label], i) => (
           <li key={s} className={i < at ? "done" : i === at ? "now" : ""}>{i < at ? "✓ " : ""}{label}</li>
@@ -54,7 +53,7 @@ export default function Progress({ job, theme, isLink }: { job: JobState | null;
         <>
           <div className="row">
             {status === "reading" && <button type="button" onClick={cancel} disabled={cancelling}>{cancelling ? "Stopping…" : "Cancel"}</button>}
-            <label className="inline" title="Watch the video being read and the notes being found">
+            <label className="inline" title="A rough first pass; the result is more accurate">
               <input type="checkbox" checked={pref.on} onChange={(e) => setPref({ on: e.target.checked })} /> Live preview
             </label>
           </div>

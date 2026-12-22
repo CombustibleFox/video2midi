@@ -23,7 +23,7 @@ export default function StartForm({ options, onOptions, onStarted }: Props) {
   const pick = (f: File | undefined | null) => {
     if (!f) return;
     if (!f.type.startsWith("video/") && !VIDEO.test(f.name)) {
-      setError("That doesn't look like a video file. Try an .mp4, .mkv, .mov or .webm.");
+      setError("Not a video file. Use .mp4, .mkv, .mov or .webm.");
       return;
     }
     setError(null);
@@ -46,8 +46,6 @@ export default function StartForm({ options, onOptions, onStarted }: Props) {
 
   return (
     <form className="card" onSubmit={submit}>
-      <h2>Turn a piano video into MIDI</h2>
-
       <div
         className={"drop" + (over ? " over" : "") + (file ? " has" : "")}
         onDragOver={(e) => { e.preventDefault(); setOver(true); }}
@@ -60,23 +58,19 @@ export default function StartForm({ options, onOptions, onStarted }: Props) {
         <input ref={input} type="file" accept="video/*,.mkv,.webm" hidden onChange={(e) => pick(e.target.files?.[0])} />
         {file ? (
           <>
-            <strong>🎬 {file.name}</strong>
+            <strong>{file.name}</strong>
             <span className="muted">{fmtSize(file.size)} · <button type="button" className="link" onClick={(e) => { e.stopPropagation(); setFile(null); }}>remove</button></span>
           </>
         ) : (
-          <>
-            <strong>Drop a video here, or click to choose one</strong>
-            <span className="muted">Falling-notes piano videos (Synthesia and look-alikes). 720p is plenty.</span>
-          </>
+          <strong>Drop a video here, or click to choose one</strong>
         )}
       </div>
 
       <div className="or"><span>or</span></div>
       <label>
-        Paste a YouTube link
+        YouTube link
         <input type="url" placeholder="https://youtu.be/…" value={url} disabled={!!file} onChange={(e) => setUrl(e.target.value)} />
       </label>
-      <p className="muted small">If the download is refused, save the video with any downloader and drop the file above instead.</p>
 
       <fieldset>
         <legend>Hands</legend>
@@ -90,17 +84,8 @@ export default function StartForm({ options, onOptions, onStarted }: Props) {
 
       {error && <p className="notice err" role="alert">{error}</p>}
       <button className="primary big" disabled={busy || (!file && !url.trim())}>
-        {busy ? (file ? "Opening the video…" : "Starting…") : "Find the keyboard →"}
+        {busy ? (file ? "Opening…" : "Starting…") : "Continue"}
       </button>
-
-      <details className="tips">
-        <summary>Tips for the best results</summary>
-        <ul>
-          <li>The keyboard should be a flat, straight-on picture that stays in one place for the whole video.</li>
-          <li>No setup needed: the keyboard, every key and the hand colours are found automatically. You can check them on the next step.</li>
-          <li>Missed notes? Raise the sensitivity. Ghost notes? Lower it, or raise the shortest note.</li>
-        </ul>
-      </details>
     </form>
   );
 }

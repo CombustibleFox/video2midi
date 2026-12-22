@@ -1,4 +1,4 @@
-# video2midi
+# <img src="frontend/src/logo.svg" width="32" height="32" alt=""> video2midi
 
 Turns falling-notes piano videos (Synthesia and look-alikes) into MIDI files.
 
@@ -48,7 +48,7 @@ The notes in the MIDI file are drawn as outlines over the video:
 | A bar with an outline | The note was found |
 | A bar without an outline | A note was missed |
 | An outline without a bar | An extra note |
-| A dashed amber outline | The program was unsure: select it to see why |
+| A dashed outline | The program was unsure: select it to see why |
 
 ### Fix notes
 
@@ -67,17 +67,15 @@ Click a note to select it. Shift+click or drag a box to select several.
 `Space` plays and pauses, `,` and `.` step one frame (with `Shift`, one second), `N` goes to the
 next note to check, and `O` hides the outlines. The **?** button lists every shortcut.
 
-**Adjust and convert again** starts over from the video, so it drops your fixes. It asks first.
+**Convert again** starts over from the video, so it drops your fixes. It asks first.
 
 ### Make it sound better
 
 A video doesn't show how hard the keys were struck, or the pedal. Two switches under the download
-button make an educated guess. They change only how the file sounds, never the notes, and take
-effect at once:
+button guess them. They never change the notes:
 
-- **Bring out the melody** (on) plays the tune louder than the rest and leans a little on the beat.
-  Off, every note is equally loud.
-- **Add a pedal** (off) holds the sustain pedal through each chord. Leave it off for sheet music.
+- **Louder melody** (on) plays the tune louder than the rest. Off, every note is equally loud.
+- **Pedal** (off) holds the sustain pedal through each chord. Leave it off for sheet music.
 
 ### Your songs
 
@@ -106,11 +104,11 @@ a note, and they come out as one long note.
 | --- | --- |
 | YouTube download fails | Use the update button the page offers, or download the video another way and drop in the file |
 | Keyboard not found | Drag across the keyboard in the picture |
-| Everything is an octave off | The **Octave** buttons, in *Check detection* |
+| Everything is an octave off | **Octave**, in *Check detection* |
 | Notes are missing | Raise the sensitivity, in *More options* |
 | There are extra notes | Lower the sensitivity, or raise the shortest note |
 | Both hands are on one track | **Split at a key**, if both hands have the same colour |
-| Too many tracks | Raise the colour difference between hands, or choose **One track** |
+| Too many tracks | Raise the hand colour difference, or choose **One track** |
 
 ## Command line
 

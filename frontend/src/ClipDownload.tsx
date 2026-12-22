@@ -1,6 +1,5 @@
 import { useState } from "react";
 import { clipUrl, downloadFile, frameUrl, videoUrl } from "./api";
-import { fmtTime } from "./notes";
 
 interface Props {
   jobId: string;
@@ -32,29 +31,27 @@ export default function ClipDownload({ jobId, playhead, offset = 0 }: Props) {
 
   return (
     <details className="clipbox">
-      <summary>Tools: save the video, a clip or a frame</summary>
+      <summary>Save video, clip or frame</summary>
       <div className="row">
         {/* a plain link: the browser saves a large file as it arrives, not after holding all of it */}
-        <a className="button" href={videoUrl(jobId)} download>Download full video</a>
+        <a className="button" href={videoUrl(jobId)} download>Full video</a>
       </div>
       <div className="grid">
         <label>
-          Video time (seconds)
+          Start (seconds)
           <input type="number" min={0} step={0.1} value={start} onChange={(e) => setStart(Math.max(0, Number(e.target.value) || 0))} />
         </label>
         <label>
-          Clip length (seconds, up to 60)
+          Length (seconds, max 60)
           <input type="number" min={1} max={60} value={length} onChange={(e) => setLength(Math.min(60, Math.max(1, Number(e.target.value) || 20)))} />
         </label>
       </div>
-      <p className="muted">Starts at {fmtTime(start)} in the video.{playhead !== undefined && Math.abs(offset) >= 0.05
-        ? ` The piano roll starts at the first note, ${fmtTime(Math.max(0, offset))} into the video.` : ""}</p>
       <div className="row">
         {playhead !== undefined && (
-          <button type="button" onClick={() => setStart(Math.max(0, Math.round((playhead + offset - 1) * 10) / 10))}>Use playhead (1 s earlier)</button>
+          <button type="button" onClick={() => setStart(Math.max(0, Math.round((playhead + offset - 1) * 10) / 10))}>Start at playhead</button>
         )}
-        <button type="button" disabled={busy !== null} onClick={() => run("clip")}>{busy === "clip" ? "Cutting clip…" : "Download clip (.mp4)"}</button>
-        <button type="button" disabled={busy !== null} onClick={() => run("frame")}>{busy === "frame" ? "Grabbing frame…" : "Download frame (.png)"}</button>
+        <button type="button" disabled={busy !== null} onClick={() => run("clip")}>{busy === "clip" ? "Saving…" : "Clip"}</button>
+        <button type="button" disabled={busy !== null} onClick={() => run("frame")}>{busy === "frame" ? "Saving…" : "Frame"}</button>
       </div>
       {error && <p className="notice err" role="alert">{error}</p>}
     </details>

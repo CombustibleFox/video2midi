@@ -150,7 +150,7 @@ export interface Result {
   video_offset: number; // where the file starts in the video: the intro before the first note is trimmed off
   tracks: Track[];
   notes: NoteOut[];
-  doubts?: Record<string, { why: string; check: string }>; // what each reason a note may be wrong means, and what to check
+  doubts?: Record<string, string>; // what each reason a note may be wrong means
   edits?: number; // fixes made by hand since the conversion
   dynamics: boolean;
   pedal: [number, number][] | null; // when the pedal is held (down, up); null when there is none

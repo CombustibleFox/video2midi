@@ -782,20 +782,14 @@ def _nameless(a: int, b: int, letters: np.ndarray, rows: int) -> bool:
 	return b - a < rows and not letters[max(0, a - 2) : b + rows // 2].any()
 
 
-DOUBTS = {  # why a note may be wrong, and what to look for in the video
-	'label': ('Its bar is hard to see: it was found from the letter printed on it.', 'Is there really a bar here?'),
-	'light': ('No bar was seen: it was found because its key lit up.', 'Does the video really play this note?'),
-	'split': (
-		"Split from the note before it, because the key's light blinked off between them.",
-		'Should the two be one long note?',
-	),
-	'joined': (
-		'Made from two bars: the key stayed lit across the gap between them.',
-		'Does the bar have a gap? Then split it there.',
-	),
-	'short': ('Very short: under two frames of the video.', 'Is it a real note?'),
-	'faint': ('Its bar is faint.', 'Is it a real note?'),
-	'unlit': ('Its key hardly lit up while it played.', 'Does the video really play this note?'),
+DOUBTS = {  # why a note may be wrong
+	'label': 'Found from the letter on its bar',
+	'light': 'No bar seen, only the key lit up',
+	'split': 'Split where the key went dark',
+	'joined': 'Joined from two bars',
+	'short': 'Very short',
+	'faint': 'Faint bar',
+	'unlit': 'Key hardly lit up',
 }
 DOUBT_SHORT = 2.0  # frames of the video
 DOUBT_FAINT = 0.4  # a bar's typical certainty (0-1) below which it is faint

@@ -28,7 +28,7 @@ export default function ThemeSwitcher({ theme, onChange }: { theme: ThemeInfo; o
             <li key={t.id} role="option" aria-selected={t.id === theme.id}>
               <button type="button" className={t.id === theme.id ? "on" : ""} onClick={() => { onChange(t.id); setOpen(false); }}>
                 <Swatch colors={t.swatch} />
-                <span><strong>{t.label}</strong><small>{t.blurb}</small></span>
+                <strong>{t.label}</strong>
               </button>
             </li>
           ))}
