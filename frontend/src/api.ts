@@ -16,6 +16,8 @@ export interface Options {
   tempo_changes: boolean; // follow tempo changes when finding the tempo
   grid: Grid; // snap notes to this note value; "off" keeps the times they were played at
   trim: boolean; // start the file at the first note
+  dynamics: boolean; // bring the melody out instead of every note equally loud
+  pedal: boolean; // add a sustain pedal that changes with the harmony
 }
 
 export const DEFAULT_OPTIONS: Options = {
@@ -30,6 +32,8 @@ export const DEFAULT_OPTIONS: Options = {
   tempo_changes: true,
   grid: "off",
   trim: true,
+  dynamics: true,
+  pedal: false,
 };
 
 export type Status = "queued" | "downloading" | "finding" | "ready" | "reading" | "detecting" | "done" | "error";
@@ -48,6 +52,8 @@ export interface JobState {
   has_keyboard: boolean;
   has_image: boolean;
   has_result: boolean;
+  saved: boolean; // kept in the list of songs
+  options: Partial<Options> & { octave_shift?: number }; // of the last conversion
 }
 
 export interface Key {
@@ -82,6 +88,7 @@ export interface NoteOut {
   end: number;
   track: number;
   color: string; // as seen in the video
+  velocity: number; // how loud, 1-127
   doubt?: string[]; // why the note may be wrong (keys of Result.doubts), if it may
 }
 
@@ -145,11 +152,36 @@ export interface Result {
   notes: NoteOut[];
   doubts?: Record<string, { why: string; check: string }>; // what each reason a note may be wrong means, and what to check
   edits?: number; // fixes made by hand since the conversion
+  dynamics: boolean;
+  pedal: [number, number][] | null; // when the pedal is held (down, up); null when there is none
+  saved: boolean;
+  save_error: string; // why the latest changes could not be saved
+  has_video: boolean; // false when the video is not where it was
   keyboard: { low: number; high: number; low_name: string; high_name: string };
   tempo: { bpm: number; offset: number; map: TempoPoint[]; bars?: BarStart[] };
   view: ViewInfo;
   info: Record<string, number | string>;
   log: string[];
+}
+
+/** A song converted before, kept on this computer. */
+export interface Project {
+  id: string;
+  title: string;
+  created: number; // seconds since 1970
+  changed: number;
+  notes: number;
+  seconds: number; // of music
+  edits: number;
+  size: number; // bytes, with the video if it was uploaded or downloaded
+  has_video: boolean;
+}
+
+export interface ProjectList {
+  projects: Project[]; // last worked on first
+  folder: string;
+  size: number;
+  temporary: boolean; // they could not be kept: gone when video2midi stops
 }
 
 async function check(r: Response) {
@@ -209,6 +241,16 @@ export const editNotes = (id: string, edit: NoteEdit) => call<Result & { selecte
 /** Install or update yt-dlp for the Python video2midi runs on. Takes effect without a restart. */
 export const updateYtdlp = () => call<{ version: string; python: string }>("POST", "api/ytdlp/update", {});
 export const ping = () => fetch("api/ping").catch(() => undefined);
+
+export const getProjects = () => call<ProjectList>("GET", "api/projects");
+export const deleteProject = (id: string) => call<unknown>("DELETE", `api/jobs/${id}`);
+/** Shape the loudness, or add a pedal, without converting again. */
+export const setSound = (id: string, sound: { dynamics?: boolean; pedal?: boolean }) => call<Result>("POST", `api/jobs/${id}/sound`, sound);
+
+/** Done with a video for now: a converted one stays in the list of songs, anything else is removed. */
+export function leaveJob(id: string) {
+  fetch(`api/jobs/${id}/leave`, { method: "POST", keepalive: true }).catch(() => undefined);
+}
 
 export function deleteJob(id: string) {
   fetch(`api/jobs/${id}`, { method: "DELETE", keepalive: true }).catch(() => undefined);

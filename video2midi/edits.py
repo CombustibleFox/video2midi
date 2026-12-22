@@ -22,6 +22,27 @@ class EditError(ValueError):
 	"""An edit that cannot be made, in words for the person making it."""
 
 
+Step = tuple[int, int, 'list[Note]']  # how to take an edit back: where, how many notes to replace, with what
+
+
+def way_back(before: list[Note], after: list[Note]) -> Step:
+	"""The step that turns `after` back into `before`: only the notes an edit touched, so a long
+	history of a long piece stays small."""
+	most = min(len(before), len(after))
+	a = 0
+	while a < most and before[a] is after[a]:
+		a += 1
+	z = 0
+	while z < most - a and before[-1 - z] is after[-1 - z]:
+		z += 1
+	return a, len(after) - a - z, before[a : len(before) - z]
+
+
+def take_back(notes: list[Note], step: Step) -> list[Note]:
+	at, count, old = step
+	return [*notes[:at], *old, *notes[at + count :]]
+
+
 def _snap(t: float, tm: TempoMap, grid: str) -> float:
 	if grid not in GRIDS:
 		return t

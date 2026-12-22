@@ -18,6 +18,7 @@ import cv2
 import numpy as np
 
 from .keyboard import Keyboard, KeyboardNotFoundError, find_keyboard
+from .median import median_picture
 from .video import Video
 
 if TYPE_CHECKING:
@@ -90,15 +91,16 @@ def _sample(
 	tick: Callable[[], None] = lambda: None,
 	gap: int = 0,
 ) -> list:
-	"""keep(t, frames) of `count` frames (or, with `gap`, of two frames that far apart) from each time (left out where the video ends first, or
-	keep gives None), calling tick after each. Each worker takes every WORKERS-th time with its
-	own copy of the video: going to a time decodes from the key frame before it, which is most
-	of the work. Only what keep makes of the frames is held: a full picture is several MB."""
+	"""keep(t, frames) of `count` frames (or, with `gap`, of two frames that far apart) from each
+	time (left out where the video ends first, or
+	keep gives None), calling tick after each. Each worker takes a share of the times with its
+	own copy of the video, a stretch of it each: going to a time decodes from the key frame before it,
+	which is most of the work, unless it is only a little further on. Only what keep makes of the frames is held: a full picture is several MB."""
 
 	def read(part: int) -> list[tuple[int, Any]]:
 		out = []
 		with Video(video.path) as own:
-			for i in range(part, len(times), WORKERS):
+			for i in range(len(times) * part // WORKERS, len(times) * (part + 1) // WORKERS):
 				frames = own.apart(times[i], gap) if gap else own.run(times[i], count)
 				kept = None if frames is None else keep(times[i], frames)
 				tick()
@@ -131,7 +133,7 @@ def _locate(frames: list[np.ndarray], rows: tuple[int, int] | None) -> tuple[Key
 	The median of all frames is tried first. Videos with a long intro, an advert or a
 	screen recording in the middle get a muddled median, so the keyboard is then looked for in
 	single frames too, and each layout found is judged by how many frames show it."""
-	median = np.median(np.stack(frames), axis=0).astype(np.uint8)
+	median = median_picture(frames)
 	candidates: list[tuple[Keyboard, np.ndarray]] = []
 	try:
 		kb = find_keyboard(median, rows)
@@ -158,7 +160,7 @@ def _locate(frames: list[np.ndarray], rows: tuple[int, int] | None) -> tuple[Key
 			best = (value, kb, support)
 	_, kb, support = best
 	keep = [f for f, s in zip(frames, support) if s] or frames
-	clean = np.median(np.stack(keep), axis=0).astype(np.uint8)
+	clean = median if len(keep) == len(frames) else median_picture(keep)
 	try:
 		kb2 = find_keyboard(clean, rows)
 		if kb2.score >= 0.8 * kb.score:
@@ -193,29 +195,37 @@ def _edges(
 
 def _cost(ea: np.ndarray, eb: np.ndarray, shifts: np.ndarray) -> np.ndarray:
 	"""Mismatch between eb and ea moved down by each shift: eb[y] against ea[y - s], with
-	fractional shifts interpolated. Only rows both frames show are compared."""
-	h = ea.shape[0]
+	fractional shifts interpolated. Only rows both frames show are compared.
+
+	The edge maps are mostly empty, so only the places where ea has something are looked at: the
+	mismatch is all of eb there is, corrected at those places."""
+	h, w = ea.shape
 	out = np.full(len(shifts), np.inf)
 	whole = np.floor(shifts).astype(int)
+	total = np.concatenate(([0.0], np.cumsum(np.abs(eb).sum(axis=1, dtype=np.float64))))  # of eb's rows before each
+	# what lands on row y + k is ea[y] * (1-f) + ea[y-1] * f, that is base + f * step
+	some = ea != 0
+	at = np.flatnonzero(some[1:] | some[:-1]) + w  # places (in reading order) in rows 1 on
+	base = ea.ravel()[at]
+	step = ea.ravel()[at - w] - base
+	flat = eb.ravel()
 	for k in np.unique(whole):
 		if k < 0 or k + 9 >= h:
 			continue
-		# eb[y] for y in [k+1, h): ea[y-k] * (1-f) + ea[y-k-1] * f, that is base + f * step
-		base = ea[1 : h - k]
-		miss = eb[k + 1 :] - base
-		step = None
+		n = int(np.searchsorted(at, (h - k) * w))  # those that stay in the picture
+		there = flat[at[:n] + k * w]
+		rest = total[h] - total[k + 1] - float(np.abs(there).sum(dtype=np.float64))
+		miss = there - base[:n]
 		buf = np.empty_like(miss)
 		for i in np.flatnonzero(whole == k):
 			f = float(shifts[i] - k)
 			if f == 0:
 				np.abs(miss, out=buf)
 			else:
-				if step is None:
-					step = ea[: h - k - 1] - base
-				np.multiply(step, f, out=buf)
+				np.multiply(step[:n], f, out=buf)
 				np.subtract(miss, buf, out=buf)
 				np.abs(buf, out=buf)
-			out[i] = float(buf.mean())
+			out[i] = (rest + float(buf.sum(dtype=np.float64))) / ((h - k - 1) * w)
 	return out
 
 
@@ -258,10 +268,16 @@ def _moving_rows(ea: np.ndarray, eb: np.ndarray) -> tuple[np.ndarray, np.ndarray
 def _best_shift(ea: np.ndarray, eb: np.ndarray, centre: float, radius: float) -> float | None:
 	"""Sub-pixel shift near `centre` that best maps ea onto eb, if there is a clear one."""
 	shifts = np.arange(max(0.0, centre - radius), centre + radius + 0.01, 0.1)
-	c = _cost(ea, eb, shifts)
-	if np.isfinite(c).sum() < 10:
+	if (shifts < ea.shape[0] - 8).sum() < 10:
 		return None
-	j = int(np.nanargmin(np.where(np.isfinite(c), c, np.nan)))
+	# every tenth of them first, then all of them around the best few
+	c = np.full(len(shifts), np.inf)
+	c[::10] = _cost(ea, eb, shifts[::10])
+	near = np.zeros(len(shifts), bool)
+	for i in np.argsort(c[::10])[:3] * 10:
+		near[max(0, i - 12) : i + 13] = True
+	c[near] = _cost(ea, eb, shifts[near])
+	j = int(np.argmin(c))
 	if j == 0 or j == len(c) - 1:
 		return None
 	ref = _cost(ea, eb, np.array([0.0, 0.5 * centre, 1.5 * centre]))

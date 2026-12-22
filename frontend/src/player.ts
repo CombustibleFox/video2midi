@@ -21,8 +21,18 @@ export class Player {
   private tickTimer: number | undefined;
   private sorted: NoteOut[];
 
-  constructor(notes: NoteOut[], private duration: number) {
+  private ring = new Map<NoteOut, number>(); // when a note held on by the pedal dies away
+
+  /** `pedal`: when it is held, as (down, up) in order. */
+  constructor(notes: NoteOut[], private duration: number, pedal: [number, number][] = []) {
     this.sorted = [...notes].sort((a, b) => a.start - b.start);
+    const struck = new Map<number, number>(); // pitch -> when it is next struck, going back from the end
+    for (let i = this.sorted.length - 1; i >= 0; i--) {
+      const n = this.sorted[i];
+      const held = pedal.find(([down, up]) => down <= n.end && n.end < up);
+      if (held) this.ring.set(n, Math.min(held[1], struck.get(n.pitch) ?? Infinity));
+      struck.set(n.pitch, n.start);
+    }
   }
 
   get position(): number {
@@ -60,7 +70,8 @@ export class Player {
         const n = queue[next];
         const start = Math.max(t0 + (n.start - from) / rate, ctx.currentTime);
         if (start > horizon) break;
-        this.voice(ctx, master, n, start, t0 + (n.end - from) / rate);
+        const ring = this.ring.get(n) ?? n.end;
+        this.voice(ctx, master, n, start, t0 + (n.end - from) / rate, t0 + (ring - from) / rate);
         next++;
       }
       if (next >= queue.length) window.clearInterval(this.tickTimer);
@@ -73,14 +84,18 @@ export class Player {
     this.stopTimer = window.setTimeout(() => this.stop(this.duration), ((this.duration - from) / rate + 0.5) * 1000);
   }
 
-  private voice(ctx: AudioContext, master: GainNode, n: NoteOut, start: number, end: number) {
+  private voice(ctx: AudioContext, master: GainNode, n: NoteOut, start: number, end: number, ring: number) {
     const f = 440 * Math.pow(2, (n.pitch - 69) / 12);
     const g = ctx.createGain();
-    const peak = 0.5 * Math.min(1, 1.6 - n.pitch / 90);
+    const peak = 0.5 * Math.min(1, 1.6 - n.pitch / 90) * Math.pow(n.velocity / 80, 1.6);
     g.gain.setValueAtTime(0, start);
     g.gain.linearRampToValueAtTime(peak, start + 0.008);
     g.gain.exponentialRampToValueAtTime(peak * 0.25, start + 0.4);
     g.gain.setValueAtTime(peak * 0.25, Math.max(start + 0.4, end));
+    if (ring > Math.max(start + 0.45, end + 0.05)) { // the string goes on by itself, dying away
+      g.gain.exponentialRampToValueAtTime(peak * 0.25 * Math.exp(-(ring - end) / 1.5), ring);
+      end = ring;
+    }
     g.gain.linearRampToValueAtTime(0.0001, Math.max(start + 0.45, end + 0.15));
     g.connect(master);
     const stopAt = Math.max(start + 0.5, end + 0.2);

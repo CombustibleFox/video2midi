@@ -5,10 +5,11 @@ from __future__ import annotations
 import struct
 from typing import TYPE_CHECKING
 
+from .expression import FLAT
 from .tempo import TempoMap
 
 if TYPE_CHECKING:
-	from collections.abc import Iterable
+	from collections.abc import Iterable, Sequence
 
 	from .notes import Note
 
@@ -47,19 +48,22 @@ def write_midi(
 	path: str,
 	notes: list[Note],
 	tempo: float | TempoMap = 120.0,
-	velocity: int = 80,
+	velocity: int | Sequence[int] = FLAT,
 	track_names: list[str] | None = None,
 	program: int = 0,
+	pedal: Iterable[tuple[float, float]] = (),
 ) -> None:
 	"""Write a type-1 MIDI file with one track (and channel) per `note.track`.
 
 	`tempo` is a BPM or a TempoMap with beat 0 at time 0; either way the notes sound at their own times.
+	`velocity` is how loud every note is, or one for each; `pedal` when the pedal is held (down, up).
 	"""
 	tm = tempo if isinstance(tempo, TempoMap) else TempoMap.constant(tempo)
 
 	def ticks(seconds: float) -> int:
 		return int(round(tm.beat_at(seconds) * PPQ))
 
+	loud = [velocity] * len(notes) if isinstance(velocity, int) else list(velocity)
 	tracks = sorted({n.track for n in notes}) or [0]
 	# time signatures: n/4 bars, from the bar line at or before the start of the file
 	conductor = []
@@ -79,12 +83,17 @@ def write_midi(
 			(0, 0, _meta(0x03, name.encode('utf-8'))),
 			(0, 1, bytes([0xC0 | channel, program])),
 		]
-		for n in notes:
+		for down, up in pedal:  # on every track: each has its own channel, and may be opened alone
+			a, b = ticks(down), ticks(up)
+			if b > a:
+				events.append((a, 4, bytes([0xB0 | channel, 64, 127])))
+				events.append((b, 1, bytes([0xB0 | channel, 64, 0])))
+		for n, v in zip(notes, loud):
 			if n.track != t:
 				continue
 			start = ticks(n.start)
 			end = max(ticks(n.end), start + 1)
-			events.append((start, 3, bytes([0x90 | channel, n.pitch, velocity])))
+			events.append((start, 3, bytes([0x90 | channel, n.pitch, v])))
 			events.append((end, 2, bytes([0x80 | channel, n.pitch, 0])))
 		chunks.append(_track(events))
 	header = _chunk(b'MThd', struct.pack('>HHH', 1, len(chunks), PPQ))

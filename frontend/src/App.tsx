@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
-import { convertJob, createFromUrl, DEFAULT_OPTIONS, deleteJob, Options, updateYtdlp, WORKING } from "./api";
+import { convertJob, createFromUrl, DEFAULT_OPTIONS, deleteJob, leaveJob, Options, updateYtdlp, WORKING } from "./api";
 import CheckView from "./CheckView";
 import Mascot from "./Mascot";
 import Progress from "./Progress";
+import Projects from "./Projects";
 import ResultView from "./ResultView";
 import Scene from "./Scene";
 import StartForm from "./StartForm";
@@ -39,6 +40,15 @@ export default function App() {
     return () => window.removeEventListener("hashchange", onHash);
   }, []);
 
+  // a song opened again: go on with the options it was converted with
+  useEffect(() => {
+    if (!job || job.id !== jobId || !job.has_result) return;
+    const { octave_shift, ...used } = job.options;
+    setOctave(octave_shift ?? 0);
+    setOptions({ ...options, ...used });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [job?.id]);
+
   useEffect(() => {
     document.title = job?.title ? `${job.title} – video2midi` : "video2midi";
   }, [job?.title]);
@@ -46,7 +56,8 @@ export default function App() {
   const reset = () => {
     const old = jobId;
     setJobId(null);
-    if (old) window.setTimeout(() => deleteJob(old), 500); // after any check on it that is under way
+    if (options.start || options.end) setOptions({ ...options, start: "", end: "" }); // which part to convert belongs to one video
+    if (old) window.setTimeout(() => leaveJob(old), 500); // after any check on it that is under way
   };
 
   // A failed download: update yt-dlp (YouTube breaks old versions often) and try the link again.
@@ -84,7 +95,7 @@ export default function App() {
   const working = !!status && WORKING.includes(status);
   // searching again for the keyboard happens in place, over the picture
   const checking = !!job && (status === "ready" || (status === "finding" && job.has_image) || (status === "done" && adjusting) || (status === "error" && adjusting && job.has_image));
-  const showResult = status === "done" && !adjusting;
+  const showResult = job?.id === jobId && status === "done" && !adjusting;
   const failed = status === "error" && !checking;
   const step: 1 | 2 | 3 =
     !jobId || status === "downloading" || status === "queued" || (status === "finding" && !checking) || (failed && !job?.has_image) ? 1 : checking || failed ? 2 : 3;
@@ -132,12 +143,14 @@ export default function App() {
         )}
 
         {!jobId && <StartForm options={options} onOptions={setOptions} onStarted={setJobId} />}
+        {!jobId && <Projects onOpen={setJobId} />}
         {jobId && !job && !lost && <div className="card"><p className="muted">Loading…</p></div>}
         {working && !checking && <Progress job={job} theme={theme} isLink={!!job?.url} />}
         {checking && (
           <CheckView job={job!} options={options} onOptions={setOptions} octave={octave} onOctave={setOctave} onConvert={convert} onBack={reset} />
         )}
-        {showResult && <ResultView key={job!.version} jobId={jobId!} themeId={theme.id} onAdjust={() => setAdjusting(true)} onReset={reset} />}
+        {showResult && <ResultView key={job!.version} jobId={jobId!} themeId={theme.id} onAdjust={() => setAdjusting(true)} onReset={reset}
+          onSound={(s) => setOptions({ ...options, ...s })} />}
 
         <footer>Everything runs on your computer. Videos are not sent anywhere.</footer>
       </main>

@@ -13,6 +13,7 @@ your web browser, but everything runs on your own computer.
   program was unsure of are marked.
 - **Fix it on the spot.** Split, join, move, add or delete notes; the MIDI file updates as you go.
 - **Play it back**, one hand at a time if you like, then download both hands or just one.
+- **Come back later.** Every song you convert is saved with your fixes, ready to open again.
 
 ## Get started
 
@@ -68,6 +69,27 @@ next note to check, and `O` hides the outlines. The **?** button lists every sho
 
 **Adjust and convert again** starts over from the video, so it drops your fixes. It asks first.
 
+### Make it sound better
+
+A video doesn't show how hard the keys were struck, or the pedal. Two switches under the download
+button make an educated guess. They change only how the file sounds, never the notes, and take
+effect at once:
+
+- **Bring out the melody** (on) plays the tune louder than the rest and leans a little on the beat.
+  Off, every note is equally loud.
+- **Add a pedal** (off) holds the sustain pedal through each chord. Leave it off for sheet music.
+
+### Your songs
+
+Converted songs are listed on the start page, with your fixes and everything you can still undo.
+Each keeps a copy of its video if you dropped it in or pasted a link, so the list shows how much
+space they take. **Delete** removes a song and its copy; it never touches a video you opened from
+your own folders with the command line.
+
+They are kept in `video2midi/projects` in your system's folder for app data: `%LOCALAPPDATA%` on
+Windows, `~/Library/Application Support` on macOS, `~/.local/share` on Linux. Set `VIDEO2MIDI_HOME`
+to keep them somewhere else.
+
 ## Which videos work
 
 The video needs:
@@ -110,6 +132,8 @@ python -m video2midi videos/ -o midi/
 | `--sensitivity X` | Above 1 finds fainter bars, below 1 is stricter |
 | `--octave-shift N` | Move everything up or down by octaves |
 | `--bpm N` | Set the tempo instead of finding it |
+| `--flat` | Make every note equally loud |
+| `--pedal` | Add a sustain pedal |
 
 `python -m video2midi --help` lists the rest. Without any video, it opens the browser page.
 
@@ -125,7 +149,8 @@ sharp and show exactly when each note starts and ends.
    Taking the median of them all removes sparks, glow, hands and backgrounds (`roll.py`).
 4. **Read the notes** off the clean roll: which keys are on, where repeated notes split, and which
    hand each belongs to by colour (`notes.py`).
-5. **Find the tempo**, following slowdowns, and write the file (`tempo.py`, `midi.py`).
+5. **Find the tempo**, following slowdowns (`tempo.py`).
+6. **Shape the sound** and write the file (`expression.py`, `midi.py`).
 
 The comments in those files explain each step in detail.
 

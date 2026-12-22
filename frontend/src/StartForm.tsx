@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import { createFromFile, createFromUrl, Options } from "./api";
 import HandsChips from "./HandsChips";
+import { fmtSize } from "./notes";
 import SettingsPanel from "./SettingsPanel";
 
 interface Props {
@@ -9,7 +10,6 @@ interface Props {
   onStarted: (id: string) => void;
 }
 
-const fmtSize = (b: number) => (b > 1e9 ? `${(b / 1e9).toFixed(1)} GB` : `${(b / 1e6).toFixed(1)} MB`);
 const VIDEO = /\.(mp4|mkv|webm|avi|mov|m4v|mpg|mpeg|flv|wmv)$/i;
 
 export default function StartForm({ options, onOptions, onStarted }: Props) {
