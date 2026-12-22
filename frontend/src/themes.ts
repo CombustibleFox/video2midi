@@ -5,33 +5,36 @@ export type ThemeId = "midnight" | "daylight" | "paper" | "neon" | "roadtrip" | 
 export interface ThemeInfo {
   id: ThemeId;
   label: string;
-  blurb: string;
   /** background, surface, accent, right hand, left hand - for the little preview chip */
   swatch: [string, string, string, string, string];
   playful?: "car" | "fish" | "fox" | "fennec";
 }
 
 export const THEMES: ThemeInfo[] = [
-  { id: "midnight", label: "Midnight", blurb: "Calm and dark", swatch: ["#14171d", "#1c212b", "#4c8dff", "#4cc38a", "#5b9dff"] },
-  { id: "daylight", label: "Daylight", blurb: "Clean and bright", swatch: ["#f3f5f9", "#ffffff", "#2f6bff", "#16a36a", "#2f6bff"] },
-  { id: "paper", label: "Sheet Music", blurb: "Warm paper and ink", swatch: ["#f4ecd8", "#fbf6e8", "#8b2e2e", "#2f7a4f", "#2b4c7e"] },
-  { id: "neon", label: "Neon Keys", blurb: "Glowing falling notes", swatch: ["#07060d", "#120f1f", "#ff3ea5", "#39ffb0", "#38b6ff"] },
-  { id: "roadtrip", label: "Road Trip", blurb: "Sunny roads and a little purple car", swatch: ["#8fd8ff", "#ffffff", "#7a3fc0", "#3fbf3f", "#2f7bff"], playful: "car" },
-  { id: "seaside", label: "Seaside Adventure", blurb: "Bubbles and a friendly fish", swatch: ["#0a7aa8", "#e9fbff", "#ff8f1f", "#ffd23f", "#6fe3ff"], playful: "fish" },
-  { id: "fox", label: "Fox Den", blurb: "Autumn woods and a curious fox", swatch: ["#ffb26b", "#fff4e0", "#e8590c", "#ff9f43", "#5cc2a6"], playful: "fox" },
-  { id: "fennec", label: "Fennec Dunes", blurb: "Desert dusk and a fennec fox in her geometric best", swatch: ["#b9a3dc", "#fff9ee", "#e85d75", "#1aa39a", "#ffc23d"], playful: "fennec" },
+  { id: "midnight", label: "Dark", swatch: ["#0c1b2a", "#142b3e", "#5ce0d2", "#ffd24a", "#ffffff"] },
+  { id: "daylight", label: "Light", swatch: ["#eaf4f6", "#ffffff", "#0b7a70", "#ffd24a", "#0c1b2a"] },
+  { id: "paper", label: "Sheet music", swatch: ["#f4ecd8", "#fbf6e8", "#8b2e2e", "#2f7a4f", "#2b4c7e"] },
+  { id: "neon", label: "Neon", swatch: ["#07060d", "#120f1f", "#ff3ea5", "#39ffb0", "#38b6ff"] },
+  { id: "roadtrip", label: "Road trip", swatch: ["#8fd8ff", "#ffffff", "#7a3fc0", "#3fbf3f", "#2f7bff"], playful: "car" },
+  { id: "seaside", label: "Seaside", swatch: ["#0a7aa8", "#e9fbff", "#ff8f1f", "#ffd23f", "#6fe3ff"], playful: "fish" },
+  { id: "fox", label: "Fox", swatch: ["#ffb26b", "#fff4e0", "#e8590c", "#ff9f43", "#5cc2a6"], playful: "fox" },
+  { id: "fennec", label: "Fennec", swatch: ["#b9a3dc", "#fff9ee", "#e85d75", "#1aa39a", "#ffc23d"], playful: "fennec" },
 ];
 
-const KEY = "v2m-theme";
+const KEY = "v2m-theme-2";
+const OLD_KEY = "v2m-theme"; // before the dark theme became the default: it held light or dark even if nobody chose one
 
 function initial(): ThemeId {
   try {
-    const saved = localStorage.getItem(KEY) as ThemeId | null;
-    if (saved && THEMES.some((t) => t.id === saved)) return saved;
+    const known = (id: string | null) => THEMES.find((t) => t.id === id)?.id;
+    const saved = known(localStorage.getItem(KEY));
+    if (saved) return saved;
+    const old = known(localStorage.getItem(OLD_KEY));
+    if (old && old !== "midnight" && old !== "daylight") return old;
   } catch {
     /* storage can be unavailable */
   }
-  return window.matchMedia?.("(prefers-color-scheme: light)").matches ? "daylight" : "midnight";
+  return "midnight";
 }
 
 /** The selected theme, remembered between visits and applied to the page as data-theme. */

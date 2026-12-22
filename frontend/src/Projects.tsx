@@ -18,8 +18,8 @@ export default function Projects({ onOpen }: { onOpen: (id: string) => void }) {
   useEffect(load, [load]);
 
   const remove = async (p: Project) => {
-    const fixes = p.edits ? ` and your ${count(p.edits, "fix", "fixes")}` : "";
-    if (!window.confirm(`Delete “${p.title}”${fixes}? MIDI files you downloaded are not touched.`)) return;
+    const fixes = p.edits ? ` and its ${count(p.edits, "fix", "fixes")}` : "";
+    if (!window.confirm(`Delete “${p.title}”${fixes}?`)) return;
     setError(null);
     try {
       await deleteProject(p.id);
@@ -36,7 +36,7 @@ export default function Projects({ onOpen }: { onOpen: (id: string) => void }) {
     <section className="card projects" aria-label="Your songs">
       <div className="row between">
         <h2>Your songs</h2>
-        <span className="muted small" title={list.folder}>{fmtSize(list.size)} on this computer</span>
+        <span className="muted small" title={list.folder}>{fmtSize(list.size)}</span>
       </div>
       {error && <p className="notice err" role="alert">{error}</p>}
       <ul>
@@ -45,7 +45,7 @@ export default function Projects({ onOpen }: { onOpen: (id: string) => void }) {
             <button type="button" className="open" onClick={() => onOpen(p.id)}>
               <strong>{p.title || "Untitled"}</strong>
               <span className="muted small">
-                {[count(p.notes, "note", "notes"), fmtTime(p.seconds), p.edits ? count(p.edits, "fix", "fixes") : "", fmtAgo(p.changed), fmtSize(p.size)]
+                {[fmtTime(p.seconds), p.edits ? count(p.edits, "fix", "fixes") : "", fmtAgo(p.changed), fmtSize(p.size)]
                   .filter(Boolean).join(" · ")}
                 {!p.has_video && " · video missing"}
               </span>
@@ -56,7 +56,7 @@ export default function Projects({ onOpen }: { onOpen: (id: string) => void }) {
       </ul>
       {list.projects.length > FEW && (
         <button type="button" className="link" onClick={() => setAll(!all)}>
-          {all ? "Show fewer" : `Show all ${list.projects.length}`}
+          {all ? "Show fewer" : `Show all (${list.projects.length})`}
         </button>
       )}
     </section>

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { convertJob, createFromUrl, DEFAULT_OPTIONS, deleteJob, leaveJob, Options, updateYtdlp, WORKING } from "./api";
 import CheckView from "./CheckView";
-import Mascot from "./Mascot";
+import logo from "./logo.svg";
 import Progress from "./Progress";
 import Projects from "./Projects";
 import ResultView from "./ResultView";
@@ -67,7 +67,7 @@ export default function App() {
     setUpdating(job.error_kind === "missing" ? "Installing yt-dlp…" : "Updating yt-dlp…");
     try {
       const { version } = await updateYtdlp();
-      setUpdating(`yt-dlp ${version} is ready. Trying the link again…`);
+      setUpdating(`yt-dlp ${version} is ready. Trying again…`);
       const next = await createFromUrl(job.url);
       const old = jobId;
       setJobId(next.id);
@@ -106,11 +106,8 @@ export default function App() {
       <main>
         <header className="top">
           <div className="brand">
-            {theme.playful ? <Mascot kind={theme.playful} size={38} /> : <span className="logo" aria-hidden="true">🎹</span>}
-            <div>
-              <h1>video2midi</h1>
-              <p className="muted">Falling-notes piano video in, MIDI out</p>
-            </div>
+            <img className="logo" src={logo} alt="" />
+            <h1>video2midi</h1>
           </div>
           <ThemeSwitcher theme={theme} onChange={setTheme} />
         </header>
@@ -125,19 +122,18 @@ export default function App() {
             <p className="notice err" role="alert">{job!.error}</p>
             {job!.url && job!.error_kind && job!.error_kind !== "unavailable" && (
               <p className="muted">
-                YouTube changes often, and older versions of yt-dlp (the downloader video2midi uses) stop working. Updating it
-                usually fixes this. If it still fails, save the video with any downloader and drop the file in instead.
+                Updating yt-dlp usually fixes this. If not, download the video another way and choose the file.
               </p>
             )}
             {updating && <p role="status"><strong>{updating}</strong></p>}
             <div className="row">
               {job!.url && job!.error_kind && job!.error_kind !== "unavailable" && (
                 <button className="primary" disabled={!!updating} onClick={updateAndRetry}>
-                  {job!.error_kind === "missing" ? "Install yt-dlp and try again" : "Update yt-dlp and try again"}
+                  {job!.error_kind === "missing" ? "Install yt-dlp" : "Update yt-dlp"}
                 </button>
               )}
-              {job!.has_image && <button onClick={() => setAdjusting(true)}>Back to the keyboard</button>}
-              <button className={job!.error_kind ? "" : "primary"} disabled={!!updating} onClick={reset}>Try another video</button>
+              {job!.has_image && <button onClick={() => setAdjusting(true)}>Back</button>}
+              <button className={job!.error_kind ? "" : "primary"} disabled={!!updating} onClick={reset}>Choose another video</button>
             </div>
           </div>
         )}
@@ -151,8 +147,6 @@ export default function App() {
         )}
         {showResult && <ResultView key={job!.version} jobId={jobId!} themeId={theme.id} onAdjust={() => setAdjusting(true)} onReset={reset}
           onSound={(s) => setOptions({ ...options, ...s })} />}
-
-        <footer>Everything runs on your computer. Videos are not sent anywhere.</footer>
       </main>
     </>
   );

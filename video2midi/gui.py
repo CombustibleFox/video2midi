@@ -227,7 +227,7 @@ class App:
 		)
 		ttk.Label(
 			kb_tab,
-			text='Wrong place, or nothing found? Drag across the keyboard in the picture to show where it is.',
+			text='Wrong place? Drag across the keyboard.',
 			foreground='#666',
 		).grid(row=2, column=0, columnspan=2, sticky='w')
 		self.tabs.add(kb_tab, text='Keyboard')

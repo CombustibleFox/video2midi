@@ -59,12 +59,10 @@ export default function LivePreview({ jobId }: { jobId: string }) {
       <p className="muted small live-stats">
         {state ? (
           <>
-            <b>{state.count}</b> note{state.count === 1 ? "" : "s"} so far · {fmtTime(Math.max(0, state.time - state.start))} of {fmtTime(state.end - state.start)} read
-            {state.reading && state.rate > 0 && <> · {state.rate >= 1 ? `${state.rate.toFixed(1)}× real time` : `${state.rate.toFixed(2)}× real time`} · about {fmtClock(left)} left</>}
-            {!state.reading && <> · checking against the falling bars and working out the tempo…</>}
+            <b>{state.count}</b> note{state.count === 1 ? "" : "s"} · {fmtTime(Math.max(0, state.time - state.start))} of {fmtTime(state.end - state.start)}
+            {state.reading && state.rate > 0 && <> · about {fmtClock(left)} left</>}
           </>
-        ) : "Waiting for the first frames…"}
-        <span className="live-note"> A rough first pass: the finished notes are worked out once the whole video is read.</span>
+        ) : "Starting…"}
       </p>
     </div>
   );

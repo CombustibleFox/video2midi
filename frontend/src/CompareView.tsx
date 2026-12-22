@@ -135,11 +135,7 @@ export default function CompareView({ jobId, res, time, duration, playing, color
     [res.notes],
   );
   // why the detector was unsure of a note, then the question to answer by looking at the video
-  const why = (note: NoteOut) => {
-    const said = (note.doubt ?? []).map((d) => res.doubts?.[d]).filter((x): x is { why: string; check: string } => !!x);
-    if (!said.length) return "";
-    return [...said.map((x) => x.why), said[0].check].join(" ");
-  };
+  const why = (note: NoteOut) => (note.doubt ?? []).map((d) => res.doubts?.[d]).filter(Boolean).join(" · ");
 
   // what to draw: the notes as they stand in the frame shown
   const n = shown?.n ?? want;
@@ -302,7 +298,7 @@ export default function CompareView({ jobId, res, time, duration, playing, color
     const at = tf + (view.hit - pt.y) / v;
     for (const o of res.notes) {
       if (o.pitch !== key.pitch) continue;
-      if (o.start <= at && o.end >= at) return setEditError("That bar already has a note: click it to fix it.");
+      if (o.start <= at && o.end >= at) return setEditError("That bar already has a note.");
       if (o.end < at) start = Math.max(start, o.end);
       else end = Math.min(end, o.start);
     }
@@ -310,10 +306,10 @@ export default function CompareView({ jobId, res, time, duration, playing, color
     const hex = (h: string) => [1, 3, 5].map((j) => parseInt(h.slice(j, j + 2), 16));
     const off = (h: string) => dist(hex(h), c0);
     const track = res.tracks.reduce((best, t, j) => (off(t.color) < off(res.tracks[best].color) ? j : best), 0);
-    if (res.tracks.length && off(res.tracks[track].color) > 200) return setEditError("That doesn't look like a bar: click inside one.");
+    if (res.tracks.length && off(res.tracks[track].color) > 200) return setEditError("No bar there.");
     setAdding(false);
     await edit({ op: "add", pitch: key.pitch, start, end, track });
-    if (atKeys) setHint("This bar had already reached the keys, so its start is a guess: step back to where its bottom is on the dashed line and press Start.");
+    if (atKeys) setHint("The start is a guess. Step back until the bar meets the dashed line, then press Start.");
   };
 
   // splitting where the picture is clicked: at the break in the bar nearest the click, if it shows one
@@ -356,7 +352,7 @@ export default function CompareView({ jobId, res, time, duration, playing, color
     const pt = toSvg(clientX, clientY);
     const bar = selBar();
     if (!pt || !bar || sel === null || v <= 0) return;
-    if (pt.y < bar.top || pt.y > bar.bottom) return setEditError("Click on the picked note, where it should split.");
+    if (pt.y < bar.top || pt.y > bar.bottom) return setEditError("Click on the selected note.");
     const y = await breakNear(pt.y);
     setCutting(false);
     setCutY(null);
@@ -492,7 +488,7 @@ export default function CompareView({ jobId, res, time, duration, playing, color
                   <rect x={x} y={top} width={w} height={bottom - top} fill="transparent" stroke="#000" strokeWidth={5} opacity={0.6} vectorEffect="non-scaling-stroke" />
                   <rect x={x} y={top} width={w} height={bottom - top} fill="transparent" stroke={color(note)} strokeWidth={2.5} vectorEffect="non-scaling-stroke" />
                   {note.doubt?.length ? (
-                    <rect x={x - 3} y={top - 3} width={w + 6} height={bottom - top + 6} fill="transparent" stroke="#ffb020" strokeWidth={2.5} strokeDasharray="7 4" vectorEffect="non-scaling-stroke" />
+                    <rect x={x - 3} y={top - 3} width={w + 6} height={bottom - top + 6} fill="transparent" className="unsure" strokeWidth={2.5} strokeDasharray="7 4" vectorEffect="non-scaling-stroke" />
                   ) : null}
                   {picks.includes(i) && (
                     <rect x={x - 6} y={top - 6} width={w + 12} height={bottom - top + 12} fill="transparent" stroke="#fff" strokeWidth={3} vectorEffect="non-scaling-stroke" />
@@ -518,7 +514,7 @@ export default function CompareView({ jobId, res, time, duration, playing, color
           )}
           {box && <rect x={box.x0} y={box.y0} width={box.x1 - box.x0} height={box.y1 - box.y0} fill="rgba(58, 214, 255, .12)" stroke="#3ad6ff" strokeWidth={1.5} strokeDasharray="6 4" vectorEffect="non-scaling-stroke" />}
         </svg>
-        {peek && <span className="peek-label">Video only: let go to see your notes</span>}
+        {peek && <span className="peek-label">Video only</span>}
         {failed && <p className="notice err compare-failed">{failed}</p>}
       </div>
 
@@ -541,7 +537,7 @@ export default function CompareView({ jobId, res, time, duration, playing, color
           </span>
           <span className="spacer" />
           {doubtful.length > 0 ? (
-            <div className="review" title="Notes the detector was unsure of, outlined in dashed amber · N / Shift+N">
+            <div className="review" title="Unsure notes · N / Shift+N">
               <button type="button" className="tool icon" onClick={() => jump(-1)} aria-label="Previous note to check"><IconPrev /></button>
               <span className="count"><IconFlag size={14} /> {atDoubt >= 0 ? `${atDoubt + 1} / ${doubtful.length}` : `${doubtful.length} to check`}</span>
               <button type="button" className="tool icon" onClick={() => jump(1)} aria-label="Next note to check"><IconNext /></button>
@@ -559,11 +555,11 @@ export default function CompareView({ jobId, res, time, duration, playing, color
 
         <div className="toolbar edit" role="toolbar" aria-label="Edit notes">
           <button type="button" className="tool" disabled={busy || !selected?.doubt?.length} onClick={approve}
-            title="Mark correct: clear the flag and go to the next note to check · K"><IconCheck /><span className="lbl">Correct</span></button>
+            title="Mark correct · K"><IconCheck /><span className="lbl">Correct</span></button>
           <span className="sep" />
           <button type="button" className={"tool" + (cutting ? " on" : "")} disabled={busy || !selected} aria-pressed={cutting}
             onClick={() => { setCutting((x) => !x); setCutY(null); }}
-            title="Split: then click the note where it splits · S (Shift+S splits at the keyboard line)"><IconScissors /><span className="lbl">Split</span></button>
+            title="Split · S (Shift+S: at the keyboard line)"><IconScissors /><span className="lbl">Split</span></button>
           <button type="button" className="tool" disabled={busy || !selected} onClick={() => fix("join")}
             title="Join with the next note of the same key · J"><IconJoin /><span className="lbl">Join</span></button>
           <button type="button" className="tool" disabled={busy || !selected || tf >= selected.end - 0.02} onClick={() => fix("start")}
@@ -572,24 +568,24 @@ export default function CompareView({ jobId, res, time, duration, playing, color
             title="End the note at the keyboard line · ]"><IconEnd /><span className="lbl">End</span></button>
           <button type="button" className="tool" disabled={busy || !chord} onClick={() => { setShowChord(false); fix("align"); }}
             onMouseEnter={() => setShowChord(true)} onMouseLeave={() => setShowChord(false)} onFocus={() => setShowChord(true)} onBlur={() => setShowChord(false)}
-            title={chord ? "Align with the chord it is played with · C" : "Align with chord: no other note starts within 0.15 s"}><IconAlign /><span className="lbl">Align</span></button>
+            title={chord ? "Align with chord · C" : "Align with chord: no other note starts within 0.15 s"}><IconAlign /><span className="lbl">Align</span></button>
           <span className="sep" />
           <button type="button" className="tool danger" disabled={busy || (!selected && !multi)} onClick={() => (multi ? removePicked() : fix("delete"))}
             title={multi ? "Delete the selected notes · Delete" : "Delete the note · Delete"}><IconTrash /><span className="lbl">Delete</span></button>
           <span className="spacer" />
           <button type="button" className={"tool" + (adding ? " on" : "")} disabled={busy} aria-pressed={adding}
-            onClick={() => { setAdding((x) => !x); pickOne(null); }} title="Add a missed note: then click its bar · A"><IconPlus /><span className="lbl">Add note</span></button>
+            onClick={() => { setAdding((x) => !x); pickOne(null); }} title="Add note · A"><IconPlus /><span className="lbl">Add note</span></button>
           <button type="button" className="tool" disabled={busy || !res.edits} onClick={() => edit({ op: "undo" })}
             title={`Undo${res.edits ? ` (${res.edits} change${res.edits === 1 ? "" : "s"})` : ""} · Ctrl+Z`}><IconUndo /><span className="lbl">Undo</span></button>
         </div>
 
         <div className={"inspector" + (cutting || adding ? " mode" : "")} aria-live="polite">
           {multi ? (
-            <span><b>{picks.length} notes selected</b><span className="muted"> · Delete removes them all</span></span>
+            <span><b>{picks.length} notes selected</b></span>
           ) : cutting && selected ? (
-            <span><b>Split</b><span className="muted"> · Click the note where it should split; it snaps to a gap in the bar. Esc to cancel.</span></span>
+            <span><b>Split</b><span className="muted"> · Click where to split. Esc to cancel.</span></span>
           ) : adding ? (
-            <span><b>Add note</b><span className="muted"> · Click a bar with no outline; its length is read from the video. Esc to cancel.</span></span>
+            <span><b>Add note</b><span className="muted"> · Click a bar with no outline. Esc to cancel.</span></span>
           ) : selected ? (
             <>
               <span className="note-id"><i className="dot" style={{ background: color(selected) }} /><b>{noteName(selected.pitch)}</b>
@@ -598,7 +594,7 @@ export default function CompareView({ jobId, res, time, duration, playing, color
               {selected.doubt?.length ? <span className="flag"><IconFlag size={13} /> {why(selected)}</span> : null}
             </>
           ) : (
-            <span className="muted">Select a note to edit it · Shift+click or drag to select several</span>
+            <span className="muted">Click a note to edit it</span>
           )}
           {editError && <span className="err">{editError}</span>}
           {hint && !editError && <span className="hint">{hint}</span>}
@@ -607,19 +603,19 @@ export default function CompareView({ jobId, res, time, duration, playing, color
         {help && (
           <div className="help-panel">
             <dl className="legend">
-              <dt><i className="sw outline" /></dt><dd>A note in your MIDI, falling with the video</dd>
-              <dt><i className="sw good" /></dt><dd>Bar inside an outline: correct</dd>
-              <dt><i className="sw missed" /></dt><dd>Bar without an outline: missed (use Add note)</dd>
-              <dt><i className="sw extra" /></dt><dd>Outline without a bar: extra (use Delete)</dd>
-              <dt><i className="sw flag" /></dt><dd>Dashed amber: the detector was unsure</dd>
-              <dt><i className="sw line" /></dt><dd>Keyboard line: Start, End and Shift+S act here</dd>
+              <dt><i className="sw outline" /></dt><dd>Note in the MIDI file</dd>
+              <dt><i className="sw good" /></dt><dd>Outlined bar: found</dd>
+              <dt><i className="sw missed" /></dt><dd>Bar without an outline: missed</dd>
+              <dt><i className="sw extra" /></dt><dd>Outline without a bar: extra</dd>
+              <dt><i className="sw flag" /></dt><dd>Dashed: unsure</dd>
+              <dt><i className="sw line" /></dt><dd>Keyboard line</dd>
             </dl>
             <table className="keys">
               <tbody>
                 <tr><td><kbd>Space</kbd></td><td>Play / pause</td><td><kbd>K</kbd></td><td>Correct</td></tr>
                 <tr><td><kbd>,</kbd> <kbd>.</kbd></td><td>Frame (Shift: second)</td><td><kbd>S</kbd> / <kbd>Shift</kbd>+<kbd>S</kbd></td><td>Split / at line</td></tr>
                 <tr><td><kbd>←</kbd> <kbd>→</kbd></td><td>2 seconds</td><td><kbd>J</kbd></td><td>Join</td></tr>
-                <tr><td><kbd>N</kbd> / <kbd>Shift</kbd>+<kbd>N</kbd></td><td>Next / previous to check</td><td><kbd>[</kbd> <kbd>]</kbd></td><td>Start / End at line</td></tr>
+                <tr><td><kbd>N</kbd> / <kbd>Shift</kbd>+<kbd>N</kbd></td><td>Next / previous unsure</td><td><kbd>[</kbd> <kbd>]</kbd></td><td>Start / End</td></tr>
                 <tr><td><kbd>O</kbd>, hold picture</td><td>Hide notes</td><td><kbd>C</kbd></td><td>Align with chord</td></tr>
                 <tr><td>Shift+click, drag</td><td>Select several</td><td><kbd>Delete</kbd></td><td>Delete</td></tr>
                 <tr><td><kbd>Esc</kbd></td><td>Deselect / cancel</td><td><kbd>A</kbd> · <kbd>Ctrl</kbd>+<kbd>Z</kbd></td><td>Add note · Undo</td></tr>

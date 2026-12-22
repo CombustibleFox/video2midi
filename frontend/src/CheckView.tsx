@@ -18,7 +18,6 @@ interface Props {
 }
 
 const LABELS = 26; // image pixels below the keyboard for the C labels
-const sentence = (t: string) => t[0].toUpperCase() + t.slice(1) + (t.endsWith(".") ? "" : ".");
 
 export default function CheckView({ job, options, onOptions, octave, onOctave, onConvert, onBack }: Props) {
   const [info, setInfo] = useState<KeyboardInfo | null>(null);
@@ -57,7 +56,6 @@ export default function CheckView({ job, options, onOptions, octave, onOctave, o
     }
   };
 
-  const whites = kb ? kb.keys.filter((k) => !k.black).length : 0;
   const keys = kb?.keys ?? [];
   const low = keys.length ? noteName(keys[0].note + 12 * octave) : "";
   const high = keys.length ? noteName(keys[keys.length - 1].note + 12 * octave) : "";
@@ -65,21 +63,13 @@ export default function CheckView({ job, options, onOptions, octave, onOctave, o
 
   return (
     <div className="card">
-      <h2>{kb ? "Does this look right?" : "Where is the keyboard?"}</h2>
-      {kb ? (
-        <p className="muted">
-          Every key has a small box where its colour is read: green on white keys, pink on black keys. The labels under the keyboard name each C.
-        </p>
-      ) : (
-        <p className="notice err" role="alert">
-          {sentence(info.error || "no keyboard found")} Drag across the keyboard in the picture to show where it is.
-        </p>
-      )}
+      <h2>{kb ? "Check the keyboard" : "Keyboard not found"}</h2>
+      {!kb && <p className="notice err" role="alert">Drag from the top of the black keys to the bottom of the white keys.</p>}
 
       <ul className="facts">
-        {kb && <li><b>{keys.length}</b> keys ({whites} white + {keys.length - whites} black)</li>}
-        {kb && <li><b>{low}</b> to <b>{high}</b></li>}
-        {kb && kb.confidence < 0.9 && <li className="warn" title="The pattern of black keys did not fully match a piano">Unsure about note names ({Math.round(kb.confidence * 100)}% match)</li>}
+        {kb && <li><b>{keys.length}</b> keys</li>}
+        {kb && <li><b>{low}–{high}</b></li>}
+        {kb && kb.confidence < 0.9 && <li className="warn" title="The black keys do not fully match a piano">Unsure about note names ({Math.round(kb.confidence * 100)}% match)</li>}
         {v.width && <li>{v.width}×{v.height} · {v.fps?.toFixed(0)} fps · {fmtTime(v.duration ?? 0)}</li>}
       </ul>
 
@@ -127,19 +117,17 @@ export default function CheckView({ job, options, onOptions, octave, onOctave, o
         </svg>
         {busy && (
           <div className="kbbusy" role="status">
-            <span>Looking for the keyboard…{pct > 0 && ` ${pct}%`}</span>
-            <div className="track" role="progressbar" aria-label="Looking for the keyboard" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}>
+            <span>Finding the keyboard…{pct > 0 && ` ${pct}%`}</span>
+            <div className="track" role="progressbar" aria-label="Finding the keyboard" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}>
               <div className="fill" style={{ width: `${pct}%` }} />
             </div>
           </div>
         )}
       </div>
       <div className="row between">
-        <span className="muted small">
-          {kb ? "Wrong place? Drag across the keyboard in the picture to show where it is." : "Drag from the top of the black keys down to the bottom of the white keys."}
-        </span>
+        <span className="muted small">{kb && "Wrong place? Drag across the keyboard."}</span>
         <span className="row">
-          {info.rows && <button type="button" className="link" disabled={busy} onClick={() => mark(null)}>Search the whole picture again</button>}
+          {info.rows && <button type="button" className="link" disabled={busy} onClick={() => mark(null)}>Search again</button>}
           {kb && (
             <label className="inline small">
               <input type="checkbox" checked={whole} onChange={(e) => setWhole(e.target.checked)} /> Whole frame
@@ -150,12 +138,11 @@ export default function CheckView({ job, options, onOptions, octave, onOctave, o
 
       {kb && (
         <div className="octave">
-          <strong>Pitch</strong>
-          <span className="muted">The C nearest the middle of the keyboard is taken as middle C (C4). If the result is an octave off, shift it:</span>
+          <strong>Octave</strong>
           <span className="row">
-            <button type="button" onClick={() => onOctave(Math.max(-4, octave - 1))} aria-label="One octave lower">− Octave</button>
+            <button type="button" onClick={() => onOctave(Math.max(-4, octave - 1))} aria-label="One octave lower">−</button>
             <span className="clock">{octave === 0 ? "no shift" : `${octave > 0 ? "+" : ""}${octave} octave${Math.abs(octave) > 1 ? "s" : ""}`}</span>
-            <button type="button" onClick={() => onOctave(Math.min(4, octave + 1))} aria-label="One octave higher">+ Octave</button>
+            <button type="button" onClick={() => onOctave(Math.min(4, octave + 1))} aria-label="One octave higher">+</button>
           </span>
         </div>
       )}
@@ -171,8 +158,8 @@ export default function CheckView({ job, options, onOptions, octave, onOctave, o
 
       {error && <p className="notice err" role="alert">{error}</p>}
       <div className="row">
-        <button className="primary big" disabled={!kb || busy} onClick={onConvert}>Looks right — convert →</button>
-        <button type="button" className="link" onClick={onBack}>← Choose a different video</button>
+        <button className="primary big" disabled={!kb || busy} onClick={onConvert}>Convert</button>
+        <button type="button" className="link" onClick={onBack}>Back</button>
       </div>
 
       <details>
