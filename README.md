@@ -132,8 +132,8 @@ The comments in those files explain each step in detail.
 ## Development
 
 ```
-pip install -r requirements.txt pytest ruff
-python -m pytest
+pip install -r requirements.txt pytest pytest-xdist ruff
+python -m pytest -n auto
 ruff check . && ruff format --check .
 ```
 
