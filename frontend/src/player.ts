@@ -45,6 +45,10 @@ async function fetchSample(url: string): Promise<Sample> {
   return { buffer, silence: Math.max(0, struck / buffer.sampleRate - 0.002) };
 }
 
+/** Load the recordings these notes need. */
+export const loadSounds = (notes: NoteOut[]) =>
+  Promise.all([...new Set(notes.map((n) => nearest(n.pitch)))].map(async (key) => [key, await load(key)] as const));
+
 /** Plays the notes on a sampled piano.
  *
  * Notes are scheduled a little ahead as the song plays, not all at once: building the nodes of
@@ -81,8 +85,7 @@ export class Player {
   }
 
   private async load() {
-    const keys = [...new Set(this.sorted.map((n) => nearest(n.pitch)))];
-    await Promise.all(keys.map(async (k) => this.sounds.set(k, await load(k))));
+    this.sounds = new Map(await loadSounds(this.sorted));
   }
 
   get position(): number {

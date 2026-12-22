@@ -6,8 +6,8 @@ has a folder of its own (see projects.py): converted ones are kept, with the fix
 made by hand, until they are deleted on the page; the rest go when the server stops.
 
 A video goes through these states: downloading (links only), finding (the
-keyboard), ready, reading (every frame), detecting (notes), done. From ready or
-done the keyboard can be searched again and the video converted again.
+keyboard), ready, reading (every frame), detecting (notes, hands and tempo), done.
+From ready or done the keyboard can be searched again and the video converted again.
 `ready` means the keyboard search finished, whether or not a keyboard was found.
 """
 
@@ -349,7 +349,7 @@ def _convert_job(job: Job, options: Options, wanted: dict) -> None:
 		if job.cancel.is_set():
 			raise Cancelled
 		if fraction >= 1:
-			job.update(status='detecting', progress=1.0, message='Finding the notes and writing the MIDI file')
+			job.update(status='detecting', progress=1.0, message='Preparing the result')
 		else:
 			job.update(progress=fraction)
 
@@ -510,8 +510,8 @@ def view_json(job: Job) -> dict:
 		'rows': [y0, y1],
 		'hit': int(info.get('hit', kb.top)),
 		'speed': float(info.get('speed', 0.0)),
-		'white_rows': list(kb.white_rows),
-		'black_rows': list(kb.black_rows),
+		'white_rows': [kb.top, kb.bottom],
+		'black_rows': [kb.top, kb.black_bottom],
 		'keys': [{'pitch': k.note, 'black': k.black, 'x0': k.x0, 'x1': k.x1} for k in kb.keys],
 	}
 

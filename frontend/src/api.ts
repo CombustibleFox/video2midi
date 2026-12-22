@@ -123,8 +123,6 @@ export interface LiveState {
 export interface LiveMarks {
   width: number;
   height: number;
-  line: number; // row where the bars meet the keys
-  bars: [x0: number, x1: number, y0: number, y1: number, atKeys: boolean][];
   keys: [x0: number, x1: number, y0: number, y1: number, name: string][]; // the ones being reached
 }
 
@@ -137,7 +135,7 @@ export interface ViewInfo {
   rows: [number, number]; // the rows the frames are cut to: the falling bars and the keyboard
   hit: number; // the row where the bars meet the keys
   speed: number; // pixels per second the bars fall
-  white_rows: [number, number];
+  white_rows: [number, number]; // from the top of the keys to their end
   black_rows: [number, number];
   keys: { pitch: number; black: boolean; x0: number; x1: number }[];
 }
@@ -267,7 +265,7 @@ export const clipUrl = (id: string, start: number, duration: number) => `api/job
 export const videoUrl = (id: string) => `api/jobs/${id}/video`;
 export const frameUrl = (id: string, t: number) => `api/jobs/${id}/frame?t=${t}`;
 /** Frame N of the video, cut to the view's rows; `tag` tells cuts of different results apart. */
-export const viewFrameUrl = (id: string, n: number, tag: string) => `api/jobs/${id}/view/${n}.jpg?c=${tag}`;
+export const viewFrameUrl = (id: string, n: number, { rows, width }: Result["view"]) => `api/jobs/${id}/view/${n}.jpg?c=${rows[0]}-${rows[1]}-${width}`;
 
 /** Download a file from the server and hand it to the browser as a save-as. */
 export async function downloadFile(url: string, filename: string): Promise<void> {

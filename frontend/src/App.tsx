@@ -1,7 +1,8 @@
-import { useEffect, useState } from "react";
-import { convertJob, createFromUrl, DEFAULT_OPTIONS, deleteJob, leaveJob, Options, updateYtdlp, WORKING } from "./api";
+import { useEffect, useRef, useState } from "react";
+import { convertJob, createFromUrl, DEFAULT_OPTIONS, deleteJob, leaveJob, Options, Result, updateYtdlp, WORKING } from "./api";
 import CheckView from "./CheckView";
 import Progress from "./Progress";
+import { prepareResult } from "./prepare";
 import Projects from "./Projects";
 import ResultView from "./ResultView";
 import Scene from "./Scene";
@@ -24,9 +25,11 @@ export default function App() {
   const [error, setError] = useState<string | null>(null);
   const [updating, setUpdating] = useState<string | null>(null);
   const [job, lost, setJob] = useJob(jobId);
+  const converted = useRef(false); // a conversion was seen running
 
   const setJobId = (id: string | null) => {
     setJobIdState(id);
+    converted.current = false;
     setOctave(0);
     setAdjusting(false);
     setError(null);
@@ -96,6 +99,21 @@ export default function App() {
   const checking = !!job && (status === "ready" || (status === "finding" && job.has_image) || (status === "done" && adjusting) || (status === "error" && adjusting && job.has_image));
   const showResult = job?.id === jobId && status === "done" && !adjusting;
   const failed = status === "error" && !checking;
+
+  // what the result page needs is loaded first; after a conversion that is its last step
+  const [ready, setReady] = useState<{ key: string; result?: Result; error?: string } | null>(null);
+  if (status === "reading" || status === "detecting") converted.current = true;
+  const resultKey = showResult ? `${jobId}-${job!.version}` : null;
+  useEffect(() => {
+    if (!resultKey) { setReady(null); return; } // (fixes made meanwhile are fetched again)
+    let stop = false;
+    const done = (r: { result?: Result; error?: string }) => { if (!stop) setReady({ key: resultKey, ...r }); converted.current = false; };
+    prepareResult(jobId!, converted.current).then((result) => done({ result }), (e) => done({ error: e.message }));
+    return () => { stop = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [resultKey]);
+  const loaded = ready?.key === resultKey ? ready : null;
+  const preparing = showResult && !loaded;
   const step: 1 | 2 | 3 =
     !jobId || status === "downloading" || status === "queued" || (status === "finding" && !checking) || (failed && !job?.has_image) ? 1 : checking || failed ? 2 : 3;
 
@@ -139,12 +157,13 @@ export default function App() {
 
         {!jobId && <StartForm options={options} onOptions={setOptions} onStarted={setJobId} />}
         {!jobId && <Projects onOpen={setJobId} />}
-        {jobId && !job && !lost && <div className="card"><p className="muted">Loading…</p></div>}
-        {working && !checking && <Progress job={job} theme={theme} isLink={!!job?.url} />}
+        {((jobId && !job && !lost) || (preparing && !converted.current)) && <div className="card"><p className="muted">Loading…</p></div>}
+        {((working && !checking) || (preparing && converted.current)) && <Progress job={job} theme={theme} isLink={!!job?.url} />}
         {checking && (
           <CheckView job={job!} options={options} onOptions={setOptions} octave={octave} onOctave={setOctave} onConvert={convert} onBack={reset} />
         )}
-        {showResult && <ResultView key={job!.version} jobId={jobId!} themeId={theme.id} onAdjust={() => setAdjusting(true)} onReset={reset}
+        {loaded?.error && <div className="card"><p className="notice err" role="alert">{loaded.error}</p></div>}
+        {loaded?.result && <ResultView key={resultKey} jobId={jobId!} result={loaded.result} themeId={theme.id} onAdjust={() => setAdjusting(true)} onReset={reset}
           onSound={(s) => setOptions({ ...options, ...s })} />}
       </main>
     </>

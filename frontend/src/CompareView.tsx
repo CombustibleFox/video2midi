@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { editNotes, NoteEdit, NoteOut, Result, viewFrameUrl } from "./api";
-import { fmtTime, noteName } from "./notes";
+import KeyMark from "./KeyMark";
+import { frameOf } from "./prepare";
+import { isBlack, fmtTime, noteName } from "./notes";
 import { IconAlign, IconCheck, IconEnd, IconEye, IconEyeOff, IconFlag, IconFrameBack, IconFrameFwd, IconHelp, IconJoin, IconNext, IconPause, IconPlay, IconPlus, IconPrev, IconScissors, IconStart, IconToStart, IconTrash, IconUndo } from "./Icons";
 
 interface Props {
@@ -90,7 +92,7 @@ export default function CompareView({ jobId, res, time, duration, playing, color
   const [hint, setHint] = useState<string | null>(null);
 
   const lastFrame = view.frames > 0 ? view.frames - 1 : Infinity;
-  const frameAt = (t: number) => Math.min(lastFrame, Math.max(0, Math.round((t + offset) * fps)));
+  const frameAt = (t: number) => frameOf(res, t);
   const want = frameAt(time);
   const [y0, y1] = view.rows;
   const W = view.width;
@@ -100,7 +102,6 @@ export default function CompareView({ jobId, res, time, duration, playing, color
   const wanted = useRef(want);
   wanted.current = want;
   const inFlight = useRef<number | null>(null);
-  const tag = `${y0}-${y1}-${W}`;
   useEffect(() => {
     if (inFlight.current !== null) return;
     if (shown && shown.n === want) return;
@@ -108,14 +109,14 @@ export default function CompareView({ jobId, res, time, duration, playing, color
       inFlight.current = n;
       setLoading(true);
       const img = new Image();
-      const src = viewFrameUrl(jobId, n, tag);
+      const src = viewFrameUrl(jobId, n, view);
       img.onload = () => {
         inFlight.current = null;
         setLoading(false);
         setFailed(null);
         setShown({ n, src });
         if (wanted.current !== n) load(wanted.current);
-        else if (n + 1 <= lastFrame) new Image().src = viewFrameUrl(jobId, n + 1, tag); // the next step is likely forward
+        else if (n + 1 <= lastFrame) new Image().src = viewFrameUrl(jobId, n + 1, view); // the next step is likely forward
       };
       img.onerror = () => {
         inFlight.current = null;
@@ -125,7 +126,7 @@ export default function CompareView({ jobId, res, time, duration, playing, color
       img.src = src;
     };
     load(want);
-  }, [want, jobId, tag, shown, lastFrame]);
+  }, [want, jobId, y0, y1, W, shown, lastFrame]);
 
   const byPitch = useMemo(() => new Map(view.keys.map((k) => [k.pitch, k])), [view.keys]);
 
@@ -414,6 +415,7 @@ export default function CompareView({ jobId, res, time, duration, playing, color
       if (note.start <= tf + 0.5 / fps) held.push({ note, i });
     });
   }
+  held.sort((a, b) => Number(isBlack(a.note.pitch)) - Number(isBlack(b.note.pitch))); // black keys lie on top
   const color = (note: NoteOut) => colors[note.track] ?? colors[0] ?? "#4cc38a";
   const hand = (note: NoteOut) => res.tracks[note.track]?.name.toLowerCase() ?? "";
   const label = (note: NoteOut) => `${noteName(note.pitch)}${res.tracks.length > 1 ? ` · ${hand(note)}` : ""}`;
@@ -472,7 +474,7 @@ export default function CompareView({ jobId, res, time, duration, playing, color
               {held.map(({ note, i }) => {
                 const k = byPitch.get(note.pitch)!;
                 const [a, b] = k.black ? view.black_rows : view.white_rows;
-                return <rect key={`k${i}`} x={k.x0} y={a} width={k.x1 - k.x0} height={b - a} fill={color(note)} opacity={0.55} />;
+                return <KeyMark key={`k${i}`} x0={k.x0} x1={k.x1} y0={a} y1={b} name={noteName(note.pitch)} width={W} color={color(note)} />;
               })}
               {bars.map(({ note, i, x, w, top, bottom }) => (
                 <g key={i} className={"mnote" + (picks.includes(i) ? " sel" : "")}

@@ -1,15 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { getResult, midiUrl, Result, setSound } from "./api";
+import { midiUrl, Result, setSound } from "./api";
 import ClipDownload from "./ClipDownload";
 import PianoRoll from "./PianoRoll";
 import CompareView from "./CompareView";
 import { Player } from "./player";
 import { fmtTime } from "./notes";
+import { startTime } from "./prepare";
 import { useStored } from "./storage";
 import { trackColors, trackVar } from "./tracks";
 
 interface Props {
   jobId: string;
+  result: Result;
   themeId: string;
   onAdjust: () => void;
   onReset: () => void;
@@ -27,37 +29,26 @@ const INFO_LABELS: Record<string, string> = {
   tracks: "Hands",
 };
 
-export default function ResultView({ jobId, themeId, onAdjust, onReset, onSound }: Props) {
-  const [res, setRes] = useState<Result | null>(null);
+export default function ResultView({ jobId, result, themeId, onAdjust, onReset, onSound }: Props) {
+  const [res, setRes] = useState(result);
   const [error, setError] = useState<string | null>(null);
-  const [time, setTime] = useState(0);
+  const [time, setTime] = useState(() => startTime(result.notes));
   const [playing, setPlaying] = useState(false);
   const [muted, setMuted] = useState<Set<number>>(new Set());
   const [rate, setRate] = useState(1);
   const [zoom, setZoom] = useState(80);
   const player = useRef<Player | null>(null);
   const [pref, setPref] = useStored("v2m.videoColors", { on: false });
-  const [tab, setTab] = useState<"video" | "roll">("video"); // the video with the notes over it comes first
+  const [tab, setTab] = useState<"video" | "roll">(result.has_video ? "video" : "roll"); // the video with the notes over it comes first
 
-  useEffect(() => {
-    getResult(jobId)
-      .then((r) => {
-        setRes(r);
-        if (!r.has_video) setTab("roll");
-        if (r.notes.length) setTime(Math.max(0, Math.min(...r.notes.map((n) => n.start)) - 1));
-      })
-      .catch((e) => setError(e.message));
-  }, [jobId]);
-
-  const tracks = res?.tracks ?? [];
-  const first = useMemo(() => (res?.notes.length ? Math.min(...res.notes.map((n) => n.start)) : 0), [res]);
-  const duration = useMemo(() => (res?.notes.length ? Math.max(...res.notes.map((n) => n.end)) : 0), [res]);
+  const tracks = res.tracks;
+  const first = useMemo(() => (res.notes.length ? Math.min(...res.notes.map((n) => n.start)) : 0), [res]);
+  const duration = useMemo(() => (res.notes.length ? Math.max(...res.notes.map((n) => n.end)) : 0), [res]);
   const colors = useMemo(() => (pref.on ? tracks.map((t) => t.color) : trackColors(tracks.length)), [pref.on, tracks, themeId]);
   const cssColor = (i: number) => (pref.on ? tracks[i].color : trackVar(i, tracks.length));
-  const stem = res?.file_stem || "output";
+  const stem = res.file_stem || "output";
 
   useEffect(() => {
-    if (!res) return;
     const p = new Player(res.notes, duration, res.pedal ?? []);
     player.current = p;
     return () => p.stop();
@@ -118,8 +109,6 @@ export default function ResultView({ jobId, themeId, onAdjust, onReset, onSound 
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [toggle, seek, time, first]);
-
-  if (!res) return <div className="card">{error ? <p className="notice err">{error}</p> : <p className="muted">Loading…</p>}</div>;
 
   const flip = (i: number) => {
     const next = new Set(muted);
